@@ -51,7 +51,7 @@ const SCRIPT = `(async () => {
     const sp = await import('/js/speech.js');
     out.voicePlan = sp.voicePlan();
     const { exportPdf } = await import('/js/pdf.js');
-    const pdf = await exportPdf({ words: store.state.words, title: 'قاموسي', subtitle: 'test', lessonName: w => store.lessonName(w.lessonId) });
+    const pdf = await exportPdf({ words: store.state.words, title: 'H&M', subtitle: 'test', lessonName: w => store.lessonName(w.lessonId) });
     out.pdfBytes = pdf.output('blob').size;
     out.external = performance.getEntriesByType('resource').map(e => new URL(e.name).host).filter(h => h !== location.host);
   } catch (e) { out.error = String(e && e.stack || e); }

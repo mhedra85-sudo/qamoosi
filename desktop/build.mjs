@@ -1,4 +1,4 @@
-// Builds the Windows installer:  npm run dist   →  dist/Qamoosi-Setup-<version>.exe
+// Builds the Windows installer:  npm run dist   →  dist/HM-Setup-<version>.exe (+ latest.yml for automatic updates)
 import { cp, rm } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -13,5 +13,5 @@ for (const item of items) {
 }
 console.log('web files copied');
 
-const r = spawnSync('npx', ['electron-builder', '--win', 'nsis', '--x64'], { cwd: here, stdio: 'inherit', shell: true });
+const r = spawnSync('npx', ['electron-builder', '--win', 'nsis', '--x64', '--publish', 'never'], { cwd: here, stdio: 'inherit', shell: true });
 process.exit(r.status ?? 1);

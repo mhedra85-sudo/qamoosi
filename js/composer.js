@@ -161,10 +161,12 @@ export class Composer {
     try { res = await lookup(v, 'en-ar'); } catch { res = { ok: false, groups: [] }; }
     if (id !== this.req) return;
     this.dropSuggestions();
-    this.groups = res.groups.map((g, gi) => ({ key: 'g' + gi, label: g.label }));
+    this.groups = res.groups.map((g, gi) => ({ key: 'g' + gi, label: g.label, weak: !!g.weak }));
     res.groups.forEach((g, gi) => g.terms.forEach(t => this.add(t, 'g' + gi)));
     if (!this.items.some(i => i.sel)) {
-      const first = this.items.find(i => i.group.startsWith('g'));
+      // the first reliable meaning is chosen; backup-source meanings wait for the user's choice
+      const sure = new Set(this.groups.filter(g => !g.weak).map(g => g.key));
+      const first = this.items.find(i => sure.has(i.group));
       if (first) first.sel = true;
     }
     this.status = res.ok ? '' : 'offline';
@@ -231,7 +233,7 @@ export class Composer {
   }
 
   async newLesson() {
-    const name = await promptText({ title: 'درس جديد', placeholder: 'اسم الدرس' });
+    const name = await promptText({ title: 'درس جديد', value: store.nextLessonName(), placeholder: 'رقم أو اسم الدرس' });
     if (!name) return;
     const l = await store.addLesson(name);
     if (l) this.setLesson(l.id);

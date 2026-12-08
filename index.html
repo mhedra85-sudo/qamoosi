@@ -3,21 +3,22 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>قاموسي</title>
+  <title>H&amp;M</title>
   <meta name="description" content="قاموس إنجليزي عربي">
-  <meta name="theme-color" content="#2B4FC2">
+  <meta name="theme-color" content="#1B4595">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-title" content="قاموسي">
+  <meta name="apple-mobile-web-app-title" content="H&amp;M">
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
+  <!-- one fixed band: name, search, tabs, add buttons and the A–Z strip stay on screen while scrolling -->
   <header class="hdr" id="hdr">
     <div class="wrap hdr-in">
-      <div class="brand"><img src="icons/icon.svg" alt="" width="38" height="38"><h1>قاموسي</h1>
+      <div class="brand"><img src="icons/icon.svg" alt="" width="42" height="42"><h1 class="brand-name" dir="ltr">H<i>&amp;</i>M</h1>
         <span class="total" id="totalWords" title="عدد الكلمات"><b class="en">0</b><span>كلمة</span></span></div>
       <div class="search-box">
         <span class="search-ic" data-icon="search"></span>
@@ -31,22 +32,22 @@
         <button type="button" class="icon-btn" id="btnMenu" aria-label="القائمة" title="القائمة"><span data-icon="menu"></span></button>
       </div>
     </div>
-  </header>
-
-  <div class="wrap">
-    <nav class="actions" id="actions">
-      <button type="button" class="btn primary act" id="btnAdd"><span data-icon="plus"></span><span>إضافة كلمة</span></button>
-      <button type="button" class="btn act" id="btnBulk"><span data-icon="list"></span><span>مجموعة كلمات</span></button>
-      <button type="button" class="btn act" id="btnCam"><span data-icon="camera"></span><span>تصوير</span></button>
-      <button type="button" class="btn act" id="btnImg"><span data-icon="image"></span><span>صورة / PDF</span></button>
-    </nav>
-    <div class="tabs" role="tablist">
-      <button type="button" class="tab" role="tab" data-view="az"><span>أبجدي</span><b id="cntWords">0</b></button>
-      <button type="button" class="tab" role="tab" data-view="lessons"><span>الدروس</span><b id="cntLessons">0</b></button>
-      <button type="button" class="tab" role="tab" data-view="grammar"><span>القواعد</span><b id="cntGrammar">0</b></button>
-      <button type="button" class="tab" role="tab" data-view="quiz"><span>اختبار</span></button>
+    <div class="wrap hdr-nav">
+      <div class="tabs" role="tablist">
+        <button type="button" class="tab" role="tab" data-view="az"><span>أبجدي</span><b id="cntWords">0</b></button>
+        <button type="button" class="tab" role="tab" data-view="lessons"><span>الدروس</span><b id="cntLessons">0</b></button>
+        <button type="button" class="tab" role="tab" data-view="grammar"><span>القواعد</span><b id="cntGrammar">0</b></button>
+        <button type="button" class="tab" role="tab" data-view="quiz"><span>اختبار</span></button>
+      </div>
+      <nav class="actions" id="actions">
+        <button type="button" class="btn primary act" id="btnAdd"><span data-icon="plus"></span><span>إضافة كلمة</span></button>
+        <button type="button" class="btn act" id="btnBulk"><span data-icon="list"></span><span>مجموعة كلمات</span></button>
+        <button type="button" class="btn act" id="btnCam"><span data-icon="camera"></span><span>تصوير</span></button>
+        <button type="button" class="btn act" id="btnImg"><span data-icon="image"></span><span>صورة / PDF</span></button>
+      </nav>
     </div>
-  </div>
+    <div class="wrap azbar" id="azbar" hidden><nav class="letters" id="letters" dir="ltr" aria-label="A–Z"></nav></div>
+  </header>
 
   <main class="wrap" id="main"></main>
 

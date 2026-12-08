@@ -1,6 +1,6 @@
 // Smart voices: Piper neural text-to-speech running on the device (ONNX Runtime + espeak-ng phonemizer).
 // The engine ships with the app; the two voice models (US / UK) are downloaded once and kept for offline use.
-import { loadScript } from './util.js';
+import { loadScript, lsGet, lsSet } from './util.js';
 
 const local = p => new URL(`../vendor/${p}`, import.meta.url).href;
 const HF = 'https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/';
@@ -11,16 +11,51 @@ export const MODELS = {
   uk: { file: 'en_GB/vctk/medium/en_GB-vctk-medium.onnx', mb: 77 },
 };
 
-// Speaker numbers inside each multi-speaker model for the six voice slots.
-// Chosen by measuring the generated audio: f* have a female pitch, m* a male pitch, all clearly apart.
+// Default speaker numbers for the six voice slots: of the candidates below, the three girls and the three boys
+// that differ most from each other (pitch Hz · brightness Hz · seconds for the test sentence), 2026-12-08.
+// (Before, the girls were 175–223 Hz with similar tone and sounded alike.)
 export const SPEAKERS = {
-  // LibriTTS-R readers: the clearest of 101 measured, with pitches kept apart.
-  // f1 7766 (232 Hz) · f2 1851 (272 Hz) · f3 4490 (251 Hz) · m1 3230 (107 Hz) · m2 7134 (130 Hz) · m3 8772 (120 Hz)
-  us: { f1: 108, f2: 351, f3: 396, m1: 342, m2: 198, m3: 297 },
-  // VCTK speakers from Southern England / the London area.
-  // f1 p228 (206 Hz) · f2 p240 (240 Hz) · f3 p229 (181 Hz) · m1 p226 (116 Hz) · m2 p273 (149 Hz) · m3 p274 (100 Hz)
-  uk: { f1: 90, f2: 86, f3: 85, m1: 95, m2: 19, m3: 10 },
+  // f1 315 (240 · 1085 · 2.43) · f2 840 (204 · 639 · 2.55) · f3 810 (179 · 884 · 1.87)
+  // m1 465 (131 · 985 · 2.22) · m2 375 (110 · 505 · 2.21) · m3 36 (87 · 652 · 1.73)
+  us: { f1: 315, f2: 840, f3: 810, m1: 465, m2: 375, m3: 36 },
+  // f1 p261 (235 · 1129 · 2.91) · f2 p257 (200 · 895 · 2.11) · f3 p330 (176 · 824 · 3.54)
+  // m1 p286 (130 · 1187 · 3.11) · m2 p272 (115 · 649 · 3.19) · m3 p245 (85 · 685 · 3.55)
+  uk: { f1: 6, f2: 18, f3: 33, m1: 9, m2: 62, m3: 97 },
 };
+
+// Voices offered on the «اختيار الأصوات» screen: per accent, 10 girls and 10 boys, ordered from deep to high.
+// Picked (2026-12-08) by synthesizing one sentence with every UK speaker and every 3rd US speaker, keeping the
+// clean ones (steady voicing) and choosing the 10 most different by pitch, brightness and pace.
+// [speaker number, pitch Hz]
+export const CANDIDATES = {
+  us: {
+    f: [[345, 176], [810, 179], [0, 181], [180, 202], [840, 204], [108, 204], [624, 214], [285, 225], [351, 232], [315, 240]],
+    m: [[36, 87], [438, 90], [870, 108], [375, 110], [804, 119], [609, 120], [42, 123], [465, 131], [549, 140], [363, 140]],
+  },
+  uk: {
+    f: [[80, 156], [35, 172], [33, 176], [0, 176], [48, 188], [42, 199], [18, 200], [99, 214], [88, 216], [6, 235]],
+    m: [[71, 81], [97, 85], [96, 91], [24, 91], [12, 99], [93, 101], [70, 109], [62, 115], [5, 128], [9, 130]],
+  },
+};
+
+/** The speaker a voice slot uses: the user's own pick, else the default. */
+const PICKS = 'q:speakers';
+function picks() { try { return JSON.parse(lsGet(PICKS, '{}')) || {}; } catch { return {}; } }
+export function speakerFor(accent, slot) {
+  const p = picks()[accent]?.[slot];
+  return Number.isInteger(p) ? p : SPEAKERS[accent][slot];
+}
+export const hasOwnPicks = accent => !!picks()[accent];
+export function setSpeaker(accent, slot, id) {
+  const p = picks();
+  p[accent] = { ...(p[accent] || {}), [slot]: id };
+  lsSet(PICKS, JSON.stringify(p));
+}
+export function resetSpeakers(accent) {
+  const p = picks();
+  delete p[accent];
+  lsSet(PICKS, JSON.stringify(p));
+}
 
 /* ---------------- model files ---------------- */
 const ready = { us: false, uk: false };
@@ -82,9 +117,15 @@ function ortLib() {
   return ortPromise;
 }
 
+// The phonemizer is a C program compiled to WebAssembly and run once per text. Its memory wears out after
+// many runs (around 130 in tests it crashed with "memory access out of bounds", and the app then fell back to
+// the plain system voices), so a fresh copy is started every RENEW texts and after any error.
+const RENEW = 40;
 let phonemizer = null;
+let uses = 0;
 let onLine = null;
-async function getPhonemizer() {
+async function getPhonemizer(fresh = false) {
+  if (fresh || uses >= RENEW) { phonemizer = null; uses = 0; }
   if (phonemizer) return phonemizer;
   await loadScript(local('piper/piper_phonemize.js'));
   phonemizer = window.createPiperPhonemize({
@@ -96,20 +137,29 @@ async function getPhonemizer() {
   return phonemizer;
 }
 
+function runPhonemizer(m, text, voice) {
+  uses++;
+  return new Promise((resolve, reject) => {
+    onLine = line => {
+      onLine = null;
+      try { resolve(JSON.parse(line).phoneme_ids); } catch (e) { reject(e); }
+    };
+    try {
+      m.callMain(['-l', voice, '--input', JSON.stringify([{ text }]), '--espeak_data', '/espeak-ng-data']);
+    } catch (e) { onLine = null; reject(e); }
+    setTimeout(() => { if (onLine) { onLine = null; reject(new Error('phonemizer timeout')); } }, 8000);
+  });
+}
+
 let queue = Promise.resolve();   // the phonemizer runs one text at a time
 function phonemeIds(text, voice) {
   const job = queue.then(async () => {
-    const m = await getPhonemizer();
-    return new Promise((resolve, reject) => {
-      onLine = line => {
-        onLine = null;
-        try { resolve(JSON.parse(line).phoneme_ids); } catch (e) { reject(e); }
-      };
-      try {
-        m.callMain(['-l', voice, '--input', JSON.stringify([{ text }]), '--espeak_data', '/espeak-ng-data']);
-      } catch (e) { onLine = null; reject(e); }
-      setTimeout(() => { if (onLine) { onLine = null; reject(new Error('phonemizer timeout')); } }, 8000);
-    });
+    try {
+      return await runPhonemizer(await getPhonemizer(), text, voice);
+    } catch (e) {
+      console.warn('phonemizer restarted', e);
+      return runPhonemizer(await getPhonemizer(true), text, voice);   // once more with a fresh copy
+    }
   });
   queue = job.catch(() => {});
   return job;
@@ -142,7 +192,7 @@ export async function synth(text, accent, speaker, rate = 1) {
     scales: new o.Tensor('float32', Float32Array.from([inf.noise_scale, inf.length_scale / rate, inf.noise_w]), [3]),
   };
   if (config.num_speakers > 1) {
-    const sid = typeof speaker === 'number' ? speaker : (SPEAKERS[accent][speaker] ?? 0);
+    const sid = typeof speaker === 'number' ? speaker : (speakerFor(accent, speaker) ?? 0);
     feeds.sid = new o.Tensor('int64', i64([sid]), [1]);
   }
   const out = await session.run(feeds);
@@ -173,10 +223,11 @@ export async function say(text, accent, slot, rate, { onStart, onEnd } = {}) {
   const my = ++token;
   prime();
   try {
-    const key = `${accent}|${slot}|${rate}|${text}`;
+    const sid = typeof slot === 'number' ? slot : speakerFor(accent, slot);
+    const key = `${accent}|${sid}|${rate}|${text}`;
     let res = memo.get(key);
     if (!res) {
-      res = await synth(text, accent, slot, rate);
+      res = await synth(text, accent, sid, rate);
       memo.set(key, res);
       if (memo.size > 80) memo.delete(memo.keys().next().value);
     }

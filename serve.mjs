@@ -1,4 +1,4 @@
-// Local server for قاموسي:  node serve.mjs [--open]  →  http://localhost:5180
+// Local server for H&M (قاموس إنجليزي عربي):  node serve.mjs [--open]  →  http://localhost:5180
 // Keep the same port: the browser stores your words per address (localhost:5180).
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';

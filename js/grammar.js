@@ -1,4 +1,5 @@
 // Grammar: topics with an explanation, attached files (pictures, PDF…), text taken from a file, or written by AI.
+// With an AI key: added material is organized and translated, and every rule can get more examples.
 import * as store from './store.js';
 import * as ai from './ai.js';
 import { esc, uid, downloadBlob, cleanWord, fmtDate } from './util.js';
@@ -30,6 +31,24 @@ export function formatBody(text) {
 }
 
 const snippet = t => cleanWord(String(t || '').replace(/[#*\-•]/g, ' ')).slice(0, 140);
+/** Ask the app to open the AI company picker (the assistant lives in app.js). */
+const needAi = () => window.dispatchEvent(new CustomEvent('q:need-ai'));
+/** English sentences already in a topic (body lines + extra examples), so new ones are different. */
+const englishLines = t => [
+  ...String(t.body || '').split(/\r?\n/).map(l => l.replace(/^[-•*\d.)\s]+/, '').trim()).filter(l => /^[A-Za-z][^ء-ي]*[a-z]/.test(l) && l.split(' ').length > 2),
+  ...(t.extra || []).map(x => x.en),
+];
+const extraHtml = list => (list?.length ? `
+  <h4 class="g-extra-t">أمثلة إضافية <span class="pill en">${list.length}</span></h4>
+  <div class="ex-list">${list.map((x, i) => `
+    <div class="ex">
+      <p class="ex-en en" dir="ltr">${esc(x.en)}</p>
+      ${x.ar ? `<p class="ex-ar">${esc(x.ar)}</p>` : ''}
+      <div class="ex-act">
+        <button type="button" class="say-sm" data-say-x="${i}" data-acc="us">${icon('volume')}<span class="en">US</span></button>
+        <button type="button" class="say-sm" data-say-x="${i}" data-acc="uk">${icon('volume')}<span class="en">UK</span></button>
+      </div>
+    </div>`).join('')}</div>` : '');
 
 export function render(main) {
   const topics = store.state.grammar;
@@ -76,6 +95,10 @@ export function openTopic(id) {
   s.body.innerHTML = `
     ${ln ? `<span class="tag">${esc(ln)}</span>` : ''}
     <article class="g-body">${formatBody(t.body) || ''}</article>
+    <section class="g-more">
+      <div class="g-extra">${extraHtml(t.extra)}</div>
+      <button type="button" class="btn soft block" data-more-ex>${icon('sparkle')}<span>أمثلة زيادة</span></button>
+    </section>
     ${(t.files || []).length ? `<h3 class="sec-t">الملفات</h3><div class="g-att">${t.files.map(f => `
       <div class="g-file" data-fid="${esc(f.id)}">
         ${/^image\//.test(f.type) ? '<img alt="">' : `<span class="g-fic">${icon('file')}</span>`}
@@ -101,7 +124,26 @@ export function openTopic(id) {
   });
   s.el.addEventListener('click', async e => {
     let b;
-    if (e.target.closest('[data-edit]')) { s.close(); openEditor(id); }
+    if ((b = e.target.closest('[data-say-x]'))) {
+      const x = (store.getTopic(id)?.extra || [])[+b.dataset.sayX];
+      if (x) speakWith(b, x.en, b.dataset.acc);
+    } else if ((b = e.target.closest('[data-more-ex]'))) {
+      if (!ai.hasKey()) { needAi(); return; }
+      const cur = store.getTopic(id);
+      if (!cur || b.disabled) return;
+      b.disabled = true;
+      const label = b.innerHTML;
+      b.innerHTML = '<span class="spin"></span>';
+      try {
+        const r = await ai.grammarExamples(cur.title, cur.body, englishLines(cur));
+        if (r.examples.length) {
+          const saved = await store.patchTopic(id, { extra: [...(cur.extra || []), ...r.examples].slice(-60) });
+          const box = s.body.querySelector('.g-extra');
+          if (box && saved) { box.innerHTML = extraHtml(saved.extra); box.lastElementChild?.lastElementChild?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
+        }
+      } catch (err) { toast(err.message || 'تعذر الطلب', 'err'); if (err.kind === 'key') needAi(); }
+      if (b.isConnected) { b.disabled = false; b.innerHTML = label; }
+    } else if (e.target.closest('[data-edit]')) { s.close(); openEditor(id); }
     else if (e.target.closest('[data-del]')) {
       const r = await choose({ title: `حذف «${t.title}»؟`, buttons: [{ label: 'حذف', value: 'del', icon: 'trash', cls: 'danger' }, { label: 'إلغاء', value: null, cls: 'ghost' }] });
       if (r === 'del') { await store.deleteTopic(id); s.close(); toast('تم الحذف'); }
@@ -155,7 +197,8 @@ export function openEditor(id = null) {
         <select class="select g-lesson"><option value="">— بدون درس —</option>${store.state.lessons.map(l => `<option value="${esc(l.id)}" ${t?.lessonId === l.id ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select>
       </div>
       <div class="g-tools">
-        ${ai.hasKey() ? `<button type="button" class="btn sm soft" data-ai-write>${icon('sparkle')}<span>اكتب الشرح</span></button>` : ''}
+        <button type="button" class="btn sm soft" data-ai-go>${icon('sparkle')}<span class="ai-go-l"></span></button>
+        <button type="button" class="btn sm ghost" data-ai-undo hidden>${icon('undo')}<span>تراجع</span></button>
         <button type="button" class="btn sm" data-from-file>${icon('upload')}<span>نص من ملف</span></button>
         <button type="button" class="btn sm" data-attach>${icon('paperclip')}<span>إرفاق ملف</span></button>
         <span class="g-busy" hidden><span class="spin"></span><b class="en"></b></span>
@@ -178,7 +221,30 @@ export function openEditor(id = null) {
   const appendText = txt => {
     const ta = $b('.g-body-in');
     ta.value = (ta.value.trim() ? ta.value.trim() + '\n\n' : '') + txt;
+    aiLabel();
   };
+  // one smart button: an empty page gets an explanation of the title; added material gets organized + translated
+  const aiLabel = () => { $b('.ai-go-l').textContent = $b('.g-body-in').value.trim() ? 'ترتيب وترجمة' : 'اكتب الشرح'; };
+  aiLabel();
+  let before = null;   // the text as it was before the AI rewrote it («تراجع»)
+  const runAi = async () => {
+    if (!ai.hasKey()) { needAi(); return; }
+    const title = cleanWord($b('.g-title-in').value);
+    const body = $b('.g-body-in').value.trim();
+    if (!body && !title) { $b('.g-title-in').focus(); return; }
+    busy(true);
+    try {
+      const text = body ? await ai.grammarOrganize(title, body) : await ai.grammarExplain(title);
+      if (s.el.open && text.trim()) {
+        before = $b('.g-body-in').value;
+        $b('.g-body-in').value = text.trim();
+        $b('[data-ai-undo]').hidden = false;
+        aiLabel();
+      }
+    } catch (err) { toast(err.message || 'تعذر الطلب', 'err'); if (err.kind === 'key') needAi(); }
+    busy(false);
+  };
+  $b('.g-body-in').addEventListener('input', aiLabel);
 
   s.el.addEventListener('click', async e => {
     let b;
@@ -190,15 +256,11 @@ export function openEditor(id = null) {
       const i = added.findIndex(a => a.id === fid);
       if (i >= 0) added.splice(i, 1); else removed.push(fid);
       drawFiles();
-    } else if (e.target.closest('[data-ai-write]')) {
-      const title = cleanWord($b('.g-title-in').value);
-      if (!title) { $b('.g-title-in').focus(); return; }
-      busy(true);
-      try {
-        const text = await ai.grammarExplain(title, $b('.g-body-in').value.trim());
-        if (s.el.open) $b('.g-body-in').value = text.trim();
-      } catch (err) { toast(err.message || 'تعذر الطلب', 'err'); }
-      busy(false);
+    } else if (e.target.closest('[data-ai-go]')) runAi();
+    else if (e.target.closest('[data-ai-undo]')) {
+      if (before !== null) { $b('.g-body-in').value = before; before = null; }
+      $b('[data-ai-undo]').hidden = true;
+      aiLabel();
     } else if (e.target.closest('[data-save]')) {
       const title = cleanWord($b('.g-title-in').value);
       if (!title) { $b('.g-title-in').focus(); return; }
@@ -229,9 +291,11 @@ export function openEditor(id = null) {
     busy(true);
     try {
       const text = await textFromFile(f, p => busy(true, Math.round(p * 100) + '%'));
-      if (text) appendText(text); else toast('لا يوجد نص', 'err');
-    } catch (err) { console.error(err); toast('تعذرت القراءة', 'err'); }
-    busy(false);
+      busy(false);
+      if (!text) { toast('لا يوجد نص', 'err'); return; }
+      appendText(text);
+      if (ai.hasKey()) await runAi();   // material read from a file is organized and translated right away
+    } catch (err) { console.error(err); toast('تعذرت القراءة', 'err'); busy(false); }
   });
   if (!t) $b('.g-title-in').focus();
 }

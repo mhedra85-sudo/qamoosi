@@ -1,9 +1,9 @@
 {
   "name": "qamoosi",
   "productName": "Qamoosi",
-  "version": "1.0.0",
-  "description": "قاموسي - قاموس إنجليزي عربي",
-  "author": "Qamoosi",
+  "version": "1.1.0",
+  "description": "H&M - قاموس إنجليزي عربي",
+  "author": "H&M",
   "private": true,
   "main": "main.js",
   "scripts": {
@@ -13,7 +13,7 @@
   "build": {
     "appId": "app.qamoosi.dictionary",
     "productName": "Qamoosi",
-    "copyright": "Qamoosi",
+    "copyright": "H&M",
     "files": [
       "main.js",
       "selftest.js",
@@ -39,13 +39,24 @@
       "perMachine": false,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "قاموسي",
-      "uninstallDisplayName": "قاموسي",
-      "artifactName": "Qamoosi-Setup-${version}.${ext}"
-    }
+      "shortcutName": "H&M",
+      "uninstallDisplayName": "H&M",
+      "artifactName": "HM-Setup-${version}.${ext}"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "mhedra85-sudo",
+        "repo": "qamoosi",
+        "releaseType": "release"
+      }
+    ]
   },
   "devDependencies": {
     "electron": "33.2.1",
     "electron-builder": "25.1.8"
+  },
+  "dependencies": {
+    "electron-updater": "6.3.9"
   }
 }

@@ -64,6 +64,18 @@ export async function saveTopic({ id = null, title, body = '', lessonId = '', fi
   return topic;
 }
 
+/** Changes some fields of a topic (e.g. its extra examples); shared with the group like any edit. */
+export async function patchTopic(id, fields) {
+  const t = getTopic(id);
+  if (!t) return null;
+  const topic = { ...t, ...fields, updatedAt: Date.now() };
+  await db.put('grammar', topic);
+  state.grammar = state.grammar.map(g => (g.id === id ? topic : g));
+  emit('grammar');
+  changed('grammar', id);
+  return topic;
+}
+
 export async function deleteTopic(id) {
   const t = getTopic(id);
   if (!t) return;
@@ -266,6 +278,17 @@ export async function setRecInfo(id, rec, ipa) {
   w.rec = rec;
   if (ipa) w.ipa = ipa;
   try { await db.put('words', w); } catch (e) { console.warn(e); }
+}
+
+/** The next lesson number: after «1» and «2» comes «3». Lessons with other names are not counted. */
+export function nextLessonName() {
+  let max = 0;
+  for (const l of state.lessons) {
+    const name = String(l.name).trim().replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d));
+    const m = name.match(/^(?:(?:الدرس|درس|lesson|unit)\s*)?(\d{1,4})$/i);
+    if (m) max = Math.max(max, +m[1]);
+  }
+  return String(max + 1);
 }
 
 export async function addLesson(name) {

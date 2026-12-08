@@ -23,10 +23,20 @@ function limited(fn) {
   });
 }
 
+const wait = ms => new Promise(r => setTimeout(r, ms));
+
+// Google answers almost every word correctly, but refuses for a moment when many words are looked up at once
+// (e.g. a whole PDF). Try again a few times before giving up on it.
 async function fromGoogle(q, sl, tl) {
   const url = 'https://translate.googleapis.com/translate_a/single?client=gtx'
     + `&sl=${sl}&tl=${tl}&hl=en&dt=t&dt=bd&dt=at&dj=1&q=${encodeURIComponent(q)}`;
-  const j = await fetchJson(url);
+  let j;
+  for (let attempt = 0; ; attempt++) {
+    try { j = await fetchJson(url); break; } catch (e) {
+      if (attempt >= 3 || !isOnline()) throw e;
+      await wait([700, 1800, 4000][attempt]);
+    }
+  }
   const main = (j.sentences || []).map(s => s.trans || '').join('').trim();
   const groups = (j.dict || []).map(d => ({
     pos: d.pos || '',
@@ -79,7 +89,9 @@ export async function translateText(text, sl = 'en', tl = 'ar') {
 
 /**
  * dir: 'en-ar' | 'ar-en'
- * returns { ok, groups: [{ label, terms: [] }] } — first group is the main translation.
+ * returns { ok, groups: [{ label, terms: [], weak }] } — first group is the main translation.
+ * weak = only from the backup source (MyMemory): its top answer for a single word is often unrelated
+ * (clean → «التقاط»), so a weak group is offered but never chosen automatically.
  */
 export function lookup(query, dir = 'en-ar') {
   const q = cleanWord(query);
@@ -114,12 +126,13 @@ export function lookup(query, dir = 'en-ar') {
         if (grp.terms.length) groups.push(grp);
       }
     }
-    const other = { label: 'أخرى', terms: [] };
+    const other = { label: 'أخرى', terms: [], weak: g.status !== 'fulfilled' };
     if (g.status === 'fulfilled') g.value.alts.forEach(t => push(other, t));
     if (m.status === 'fulfilled') m.value.slice(0, 10).forEach(t => push(other, t));
     if (other.terms.length) groups.push(other);
-    const res = { ok: g.status === 'fulfilled' || m.status === 'fulfilled', groups };
-    if (res.ok && groups.length) cache.set(key, res);
+    const res = { ok: g.status === 'fulfilled' || m.status === 'fulfilled', groups, google: g.status === 'fulfilled' };
+    // only Google's answers are kept for the session: a word that fell back is asked again next time
+    if (res.google && groups.length) cache.set(key, res);
     return res;
   });
 }

@@ -25,7 +25,7 @@ function pageEl({ title, subtitle, count, page, pages }) {
       <thead><tr><th class="c-n">#</th><th class="c-w">الكلمة</th><th class="c-m" dir="rtl">المعاني</th><th class="c-l" dir="rtl">الدرس</th></tr></thead>
       <tbody></tbody>
     </table>
-    <div class="pdf-foot"><span class="en">${page ? `${page} / ${pages}` : ''}</span><span>قاموسي</span></div>`;
+    <div class="pdf-foot"><span class="en">${page ? `${page} / ${pages}` : ''}</span><span class="en" dir="ltr">H&amp;M</span></div>`;
   return el;
 }
 
@@ -36,7 +36,7 @@ const rowHtml = (w, i, lessonName) => `<tr>
   <td class="c-l" dir="auto">${esc(lessonName(w) || '—')}</td>
 </tr>`;
 
-export async function exportPdf({ words, title = 'قاموسي', subtitle = '', lessonName = () => '', onProgress = () => {} }) {
+export async function exportPdf({ words, title = 'H&M', subtitle = '', lessonName = () => '', onProgress = () => {} }) {
   await Promise.all([loadScript(H2C), loadScript(JSPDF)]);
   await document.fonts.ready;
 

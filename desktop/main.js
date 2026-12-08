@@ -1,17 +1,20 @@
-// قاموسي — Windows desktop app.
+// H&M (قاموس إنجليزي عربي) — Windows desktop app.
 // Serves the web app from inside the package on a fixed local address and shows it in its own window.
 // The address must never change: the dictionary data is stored per address.
+// New versions are published as GitHub releases; the app finds, downloads and installs them by itself.
 const { app, BrowserWindow, Menu, session, shell, dialog } = require('electron');
 const http = require('node:http');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 
-const PORT = 51807;
+const SELFTEST = process.argv.find(a => a.startsWith('--selftest='));
+// the real app always uses 51807; a self-test may run on another port while the app is open
+const PORT = SELFTEST && Number(process.env.QAMOOSI_TEST_PORT) > 1024 ? Number(process.env.QAMOOSI_TEST_PORT) : 51807;
 const ORIGIN = `http://127.0.0.1:${PORT}`;
 const ROOT = app.isPackaged ? path.join(__dirname, 'web') : path.join(__dirname, '..');
-const SELFTEST = process.argv.find(a => a.startsWith('--selftest='));
 
-if (SELFTEST) app.setPath('userData', path.join(app.getPath('temp'), 'qamoosi-selftest'));
+// The data folder keeps its first name (%APPDATA%\Qamoosi) whatever the app is called, so nothing is lost.
+app.setPath('userData', SELFTEST ? path.join(app.getPath('temp'), 'qamoosi-selftest') : path.join(app.getPath('appData'), 'Qamoosi'));
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -49,14 +52,41 @@ function startServer() {
   });
 }
 
+/* ---------- automatic updates (GitHub releases) ---------- */
+function startUpdates(win) {
+  let updater;
+  try { ({ autoUpdater: updater } = require('electron-updater')); } catch { return; }
+  updater.autoDownload = true;              // downloads quietly in the background
+  updater.autoInstallOnAppQuit = true;      // …and installs when the app is closed
+  updater.on('error', err => console.warn('update', err?.message || err));
+  let asked = false;
+  updater.on('update-downloaded', async info => {
+    if (asked || win.isDestroyed()) return;
+    asked = true;
+    const { response } = await dialog.showMessageBox(win, {
+      type: 'info',
+      title: 'H&M',
+      message: `نسخة جديدة ${info?.version || ''}`.trim(),
+      buttons: ['تحديث الآن', 'لاحقاً'],
+      defaultId: 0,
+      cancelId: 1,
+      noLink: true,
+    });
+    if (response === 0) setImmediate(() => updater.quitAndInstall(true, true));
+  });
+  const check = () => updater.checkForUpdates().catch(() => {});   // offline: try again later
+  setTimeout(check, 10000);
+  setInterval(check, 6 * 60 * 60 * 1000);
+}
+
 function createWindow() {
   const win = new BrowserWindow({
     width: 1120,
     height: 820,
     minWidth: 360,
     minHeight: 520,
-    title: 'قاموسي',
-    backgroundColor: '#F4F2EC',
+    title: 'H&M',
+    backgroundColor: '#F5F7FB',
     icon: path.join(ROOT, 'icons', 'icon-512.png'),
     autoHideMenuBar: true,
     show: !SELFTEST,
@@ -90,12 +120,13 @@ if (!SELFTEST && !app.requestSingleInstanceLock()) {
     try {
       await startServer();
     } catch (err) {
-      dialog.showErrorBox('قاموسي', `Port ${PORT} is busy.\n${err.message}`);
+      dialog.showErrorBox('H&M', `Port ${PORT} is busy.\n${err.message}`);
       app.quit();
       return;
     }
     const win = createWindow();
     if (SELFTEST) require('./selftest.js')(win, SELFTEST.split('=')[1]);
+    else if (app.isPackaged) startUpdates(win);
   });
 
   app.on('window-all-closed', () => app.quit());

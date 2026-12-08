@@ -1,11 +1,11 @@
 // Offline support: the whole app (including fonts, PDF and text-reading libraries)
 // is stored on install, so everything except meanings/sentences works without internet.
-const VERSION = 'qamoosi-v14';
+const VERSION = 'qamoosi-v15';
 const APP = [
   './', 'index.html', 'manifest.webmanifest', 'css/style.css',
   'js/app.js', 'js/store.js', 'js/db.js', 'js/util.js', 'js/icons.js', 'js/ui.js', 'js/composer.js',
   'js/translate.js', 'js/speech.js', 'js/neural.js', 'js/audio.js', 'js/sentence.js', 'js/ocr.js', 'js/pdf.js',
-  'js/ai.js', 'js/images.js', 'js/grammar.js', 'js/quiz.js', 'js/sync.js', 'js/config.js',
+  'js/ai.js', 'js/images.js', 'js/grammar.js', 'js/quiz.js', 'js/sync.js', 'js/config.js', 'js/fixes.js',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png',
 ];
 const VENDOR = [

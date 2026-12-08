@@ -37,7 +37,12 @@ async function boot() {
   sync.onStatus(showSyncDot);
   showSyncDot(sync.getStatus());
   sync.start();               // shared dictionary with the group, when this device belongs to one
+  // known wrong meanings saved by an older version (after sync.start so the repairs reach the group)
+  import('./fixes.js').then(m => m.repairKnownMeanings())
+    .then(n => { if (n) toast(`تم تصحيح ${wordsLabel(n)}`, 'ok', 3800); })
+    .catch(e => console.warn(e));
   watchHeader();
+  refreshAiButton();
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }
@@ -54,6 +59,7 @@ function bind() {
   $('#btnAdd').addEventListener('click', () => openEditor());
   $('#btnBulk').addEventListener('click', openBulk);
   $('#btnAi').addEventListener('click', () => openAi());
+  window.addEventListener('q:need-ai', () => openAi());   // a screen needs an AI key (e.g. grammar)
   $('#btnCam').addEventListener('click', openCamera);
   $('#btnImg').addEventListener('click', () => $('#fileImg').click());
   for (const id of ['#fileImg', '#fileCam']) {
@@ -86,6 +92,13 @@ function bind() {
   });
 
   main.addEventListener('click', onMainClick);
+  $('#letters').addEventListener('click', e => { const b = e.target.closest('[data-jump]'); if (b && !b.disabled) jumpTo(b.dataset.jump); });
+  let spyQueued = false;
+  window.addEventListener('scroll', () => {
+    if (spyQueued) return;
+    spyQueued = true;
+    requestAnimationFrame(() => { spyQueued = false; spyLetter(); });
+  }, { passive: true });
   main.addEventListener('change', onMainChange);
   $('#selbar').addEventListener('click', onSelbarClick);
 
@@ -154,6 +167,7 @@ function render() {
   });
   for (const id of [...ui.selected]) if (!store.getWord(id)) ui.selected.delete(id);
   document.body.dataset.view = ui.query ? 'search' : ui.view;
+  $('#azbar').hidden = true;   // the A–Z strip belongs to the alphabetical view only (renderAZ shows it)
   if (ui.query) renderSearch();
   else if (ui.view === 'lessons') renderLessons();
   else if (ui.view === 'grammar') { ui.list = []; grammar.render(main); }
@@ -201,13 +215,43 @@ function renderAZ() {
     groups.get(L).push(w);
   }
   const letters = [...groups.keys()];
+  fillLetters(letters);
   main.innerHTML = `
-    <nav class="letters" dir="ltr">${letters.map(L => `<button type="button" data-jump="${L}">${L}</button>`).join('')}</nav>
     ${letters.map(L => `
       <section class="lsec" id="sec-${L === '#' ? 'num' : L}">
         <h3 class="letter" dir="ltr">${L}</h3>
         <ul class="list">${groups.get(L).map(w => rowHtml(w, { lesson: true })).join('')}</ul>
       </section>`).join('')}`;
+}
+
+/* ---- the A–Z strip in the fixed band: all letters on one line, the ones without words dimmed ---- */
+const AZ = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
+function fillLetters(present) {
+  const has = new Set(present);
+  $('#letters').innerHTML = (has.has('#') ? [...AZ, '#'] : AZ)
+    .map(L => `<button type="button" data-jump="${L}"${has.has(L) ? '' : ' disabled'}>${L}</button>`).join('');
+  $('#azbar').hidden = false;
+  spyLetter();
+}
+
+function jumpTo(L) {
+  document.getElementById('sec-' + (L === '#' ? 'num' : L))?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+/** Lights the letter of the section at the top of the screen (and keeps it in view on a narrow strip). */
+function spyLetter() {
+  const nav = $('#letters');
+  if ($('#azbar').hidden || !nav.children.length) return;
+  const top = $('#hdr').offsetHeight + 24;
+  let cur = null;
+  for (const sec of $$('.lsec', main)) { if (sec.getBoundingClientRect().top <= top) cur = sec; else break; }
+  const L = cur ? (cur.id === 'sec-num' ? '#' : cur.id.slice(4)) : (nav.querySelector('button:not(:disabled)')?.dataset.jump || '');
+  let on = null;
+  for (const b of nav.children) { const hit = b.dataset.jump === L; b.classList.toggle('on', hit); if (hit) on = b; }
+  if (on && nav.scrollWidth > nav.clientWidth) {
+    const left = on.offsetLeft - nav.scrollLeft;
+    if (left < 0 || left + on.offsetWidth > nav.clientWidth) nav.scrollTo({ left: on.offsetLeft - nav.clientWidth / 2 + on.offsetWidth / 2, behavior: 'smooth' });
+  }
 }
 
 function renderSearch() {
@@ -340,10 +384,8 @@ function onMainClick(e) {
     return;
   }
   let b;
-  if ((b = t.closest('[data-jump]'))) {
-    const L = b.dataset.jump;
-    document.getElementById('sec-' + (L === '#' ? 'num' : L))?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  } else if ((b = t.closest('[data-lesson]'))) setLesson(b.dataset.lesson);
+  if ((b = t.closest('[data-jump]'))) jumpTo(b.dataset.jump);
+  else if ((b = t.closest('[data-lesson]'))) setLesson(b.dataset.lesson);
   else if ((b = t.closest('[data-lnav]'))) {
     const tabs = lessonTabs();
     const i = tabs.findIndex(x => x.id === ui.lessonId) + Number(b.dataset.lnav);
@@ -634,7 +676,7 @@ function openEditor(id = null, preset = '') {
 
 /* ================= lessons / bulk actions ================= */
 async function newLessonFlow() {
-  const name = await promptText({ title: 'درس جديد', placeholder: 'اسم الدرس' });
+  const name = await promptText({ title: 'درس جديد', value: store.nextLessonName(), placeholder: 'رقم أو اسم الدرس' });
   if (!name) return null;
   const l = await store.addLesson(name);
   if (l) {
@@ -701,7 +743,7 @@ function moveFlow(ids) {
     if (!b) return;
     let to = b.dataset.to ?? '';
     if (b.hasAttribute('data-new')) {
-      const name = await promptText({ title: 'درس جديد', placeholder: 'اسم الدرس' });
+      const name = await promptText({ title: 'درس جديد', value: store.nextLessonName(), placeholder: 'رقم أو اسم الدرس' });
       if (!name) return;
       const l = await store.addLesson(name);
       if (!l) return;
@@ -729,7 +771,7 @@ function openPdf({ mode = 'selected', lessonId = '' } = {}) {
         <select class="select" aria-label="الدرس">${tabs.map(t => `<option value="${esc(t.id)}">${esc(t.name)} (${t.n})</option>`).join('')}</select></span></label>
       <label class="opt"><input type="radio" name="pm" value="all"><span class="opt-in">${icon('book')}<b>الكل</b><em class="en">${store.state.words.length}</em></span></label>
     </div>
-    <label class="field"><span>العنوان</span><input class="input" type="text" value="قاموسي" dir="auto"></label>
+    <label class="field"><span>العنوان</span><input class="input" type="text" value="H&amp;M" dir="auto"></label>
     <div class="progress" hidden><div class="bar"></div></div>`;
   const radios = $$('input[name="pm"]', s.body);
   const sel = $('select', s.body);
@@ -750,7 +792,7 @@ function openPdf({ mode = 'selected', lessonId = '' } = {}) {
     else if (m === 'lesson') { words = wordsOfLesson(sel.value); subtitle = tabs.find(t => t.id === sel.value)?.name || ''; }
     else { words = store.state.words; subtitle = 'كل الكلمات'; }
     if (!words.length) { toast('لا كلمات'); return; }
-    const title = cleanWord($('.field input', s.body).value) || 'قاموسي';
+    const title = cleanWord($('.field input', s.body).value) || 'H&M';
     const prog = $('.progress', s.body);
     const bar = $('.bar', prog);
     btn.disabled = true;
@@ -806,6 +848,75 @@ function smartRows() {
   }).join('');
 }
 
+/**
+ * «اختيار الأصوات»: for each of the six voices (3 girls, 3 boys) and each accent, the user hears up to 10
+ * different smart voices and keeps the one they like. Candidates go from deep (1) to high (10).
+ */
+function openVoicePicker(onDone) {
+  const n = speech.neural;
+  let accent = n.isReady('us') || !n.isReady('uk') ? 'us' : 'uk';
+  let slot = speech.getPrefs().voice || 'f1';
+  const s = sheet({ title: 'اختيار الأصوات', cls: 'vpick-sheet', onClose: () => { n.stop(); onDone?.(); } });
+  const gender = () => (slot.startsWith('f') ? 'f' : 'm');
+  const nameOf = id => speech.VOICES.find(v => v.id === id)?.name || '';
+  const rate = () => speech.RATES[speech.getPrefs().rate]?.v ?? 1;
+  const play = (btn, who) => {
+    btn?.classList.add('playing');
+    n.say(SAMPLE, accent, who, rate(), { onEnd: () => btn?.classList.remove('playing') })
+      .then(ok => { if (!ok) toast('تعذر النطق', 'err'); });
+  };
+  const draw = () => {
+    s.body.innerHTML = `
+      <div class="seg vp-acc">
+        <button type="button" class="${accent === 'us' ? 'on' : ''}" data-acc="us"><b class="en">American</b></button>
+        <button type="button" class="${accent === 'uk' ? 'on' : ''}" data-acc="uk"><b class="en">British</b></button>
+      </div>
+      ${n.isReady(accent) ? (() => {
+        const cands = n.CANDIDATES[accent][gender()];
+        const hz = cands.map(c => c[1]);
+        const lo = Math.min(...hz) - 10;
+        const hi = Math.max(...hz);
+        const numOf = v => { const i = n.CANDIDATES[accent][v.g].findIndex(c => c[0] === n.speakerFor(accent, v.id)); return i >= 0 ? i + 1 : '•'; };
+        const tile = v => `<button type="button" class="vtile ${v.g}${slot === v.id ? ' on' : ''}" data-slot="${v.id}">
+          <span class="av ${v.g}">${v.name[0]}</span><b>${v.name}</b><span class="vnum en">${numOf(v)}</span></button>`;
+        const mine = n.speakerFor(accent, slot);
+        const usedBy = id => speech.VOICES.find(v => v.id !== slot && v.g === gender() && n.speakerFor(accent, v.id) === id);
+        return `
+          <div class="vgrid">${speech.VOICES.filter(v => v.g === 'f').map(tile).join('')}</div>
+          <div class="vgrid">${speech.VOICES.filter(v => v.g === 'm').map(tile).join('')}</div>
+          <h3 class="sec-t vp-for"><span class="av ${gender()}">${nameOf(slot)[0]}</span>${esc(nameOf(slot))}</h3>
+          <div class="vcands ${gender()}">${cands.map(([id, f0], i) => {
+            const other = usedBy(id);
+            return `<button type="button" class="vcand${mine === id ? ' on' : ''}" data-cand="${id}" aria-pressed="${mine === id}">
+              <span class="vmeter"><i style="height:${Math.round(18 + 82 * (f0 - lo) / (hi - lo))}%"></i></span>
+              <b class="en">${i + 1}</b>${other ? `<span class="vused">${esc(other.name[0])}</span>` : ''}</button>`;
+          }).join('')}</div>`;
+      })() : modelJobs[accent]
+        ? `<div class="vp-dl"><div class="progress"><div class="bar" style="width:${Math.max(3, Math.round(modelJobs[accent].p * 100))}%"></div></div><b class="en">${Math.round(modelJobs[accent].p * 100)}%</b></div>`
+        : `<div class="empty">${icon('download', 'empty-ic')}<div class="empty-btns">
+          <button type="button" class="btn primary" data-dl-model="${accent}">${icon('download')}<span class="en">${n.MODELS[accent].mb} MB</span></button></div></div>`}`;
+    s.setFoot(`<button type="button" class="btn" data-reset>${icon('refresh')}<span>افتراضي</span></button>
+      <button type="button" class="btn primary grow" data-done>${icon('check')}<span>تم</span></button>`);
+  };
+  draw();
+  s.el.addEventListener('click', e => {
+    let b;
+    if ((b = e.target.closest('[data-acc]'))) { accent = b.dataset.acc; n.stop(); draw(); }
+    else if ((b = e.target.closest('[data-slot]'))) { slot = b.dataset.slot; draw(); play(s.body.querySelector(`[data-slot="${slot}"]`), slot); }
+    else if ((b = e.target.closest('[data-cand]'))) {
+      n.setSpeaker(accent, slot, Number(b.dataset.cand));
+      draw();
+      play(s.body.querySelector(`[data-cand="${b.dataset.cand}"]`), Number(b.dataset.cand));
+    }
+    else if (e.target.closest('[data-reset]')) { n.resetSpeakers(accent); n.stop(); draw(); toast('تم', 'ok'); }
+    else if (e.target.closest('[data-done]')) s.close();
+    else if ((b = e.target.closest('[data-dl-model]'))) {
+      if (navigator.onLine === false) { toast('غير متصل', 'err'); return; }
+      downloadModel(b.dataset.dlModel, () => { if (s.el.open) draw(); });
+    }
+  });
+}
+
 function openVoice(onDone) {
   let alive = true;
   const s = sheet({ title: 'النطق', cls: 'voice-sheet', onClose: () => { alive = false; onDone?.(); } });
@@ -821,6 +932,7 @@ function openVoice(onDone) {
           <span class="hum-ic">${icon('sparkle')}</span><b>أصوات ذكية</b><span class="sw"><i></i></span>
         </button>
         <div class="smart-list"${p.smart ? '' : ' hidden'}>${smartRows()}</div>
+        ${p.smart ? `<button type="button" class="btn soft block" data-pick-voices>${icon('users')}<span>اختيار الأصوات</span></button>` : ''}
       </div>
       <div class="human-row">
         <button type="button" class="human-tg${p.human ? ' on' : ''}" data-human aria-pressed="${p.human}">
@@ -849,6 +961,7 @@ function openVoice(onDone) {
       if (navigator.onLine === false) { toast('غير متصل', 'err'); return; }
       downloadModel(b.dataset.dlModel, updateRows);
     }
+    else if (e.target.closest('[data-pick-voices]')) openVoicePicker(() => { if (alive) draw(); });
     else if (e.target.closest('[data-human]')) { speech.setPrefs({ human: !speech.getPrefs().human }); draw(); }
     else if (e.target.closest('[data-dl-audio]')) downloadAudioFlow();
     else if ((b = e.target.closest('[data-v]'))) { speech.setPrefs({ voice: b.dataset.v }); draw(); speech.speak(SAMPLE, accent); }
@@ -898,7 +1011,7 @@ function downloadAudioFlow() {
 
 /* ================= menu / backup ================= */
 function openMenu() {
-  const s = sheet({ title: 'قاموسي', cls: 'menu-sheet' });
+  const s = sheet({ title: 'H&M', cls: 'menu-sheet' });
   s.body.innerHTML = `
     <div class="stats">
       <div><b class="en">${store.state.words.length}</b><span>كلمة</span></div>
@@ -1079,7 +1192,7 @@ function openSync() {
         <div class="sync-choice">
           <label class="field sync-me"><span>اسمك</span><input class="input" type="text" dir="auto" maxlength="40" data-me value="${esc(sync.myName())}" placeholder="${esc('مثلاً: منى')}"></label>
           <section class="q-card"><h3 class="sec-t">مجموعة جديدة</h3>
-            <input class="input" type="text" dir="auto" data-gname value="قاموسي" aria-label="اسم المجموعة">
+            <input class="input" type="text" dir="auto" data-gname value="H&amp;M" aria-label="اسم المجموعة">
             <button type="button" class="btn primary block" data-create>${icon('plus')}<span>إنشاء مجموعة</span></button></section>
           <section class="q-card"><h3 class="sec-t">الانضمام بكود</h3>
             <input class="input en code-in" type="text" dir="ltr" maxlength="6" placeholder="ABC234" autocapitalize="characters" autocomplete="off" spellcheck="false" data-code aria-label="الكود">
@@ -1164,8 +1277,15 @@ function openSync() {
   draw();
 }
 
-/* ================= AI (Claude) ================= */
-/** Text in any form (list, paragraph, Arabic words…) → Claude prepares meanings + examples → review → save. */
+/* ================= AI (Gemini / ChatGPT / Claude) ================= */
+/** Simple marks for the three companies (plain shapes, not their logos). */
+const AI_MARK = {
+  gemini: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c.6 5.2 4.8 9.4 10 10-5.2.6-9.4 4.8-10 10-.6-5.2-4.8-9.4-10-10 5.2-.6 9.4-4.8 10-10z" fill="currentColor"/></svg>',
+  openai: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.5 4v-4A2.5 2.5 0 0 1 4 13.5z" fill="currentColor"/><circle cx="9" cy="9.5" r="1.3" fill="#fff"/><circle cx="12" cy="9.5" r="1.3" fill="#fff"/><circle cx="15" cy="9.5" r="1.3" fill="#fff"/></svg>',
+  claude: '<svg viewBox="0 0 24 24" aria-hidden="true"><g stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4"/></g></svg>',
+};
+
+/** Text in any form (list, paragraph, Arabic words…) → the AI prepares meanings + examples → review → save. */
 async function aiSmartAdd(text) {
   if (!ai.hasKey()) { openAi(); return; }
   let alive = true;
@@ -1193,17 +1313,35 @@ function openAi(keyFirst = false) {
   let tab = lsGet('q:aiTab', 'add') === 'ask' ? 'ask' : 'add';
   const s = sheet({ title: 'المساعد الذكي', cls: 'ai-sheet wide', onClose: () => { alive = false; } });
 
-  const drawKey = () => {
-    s.setTitle('مفتاح Claude');
+  // 1) which company — three big buttons (shown until a key is saved, and from «تغيير»)
+  const drawPick = () => {
+    s.setTitle('المساعد الذكي');
+    s.body.innerHTML = `
+      <div class="ai-pick">${ai.PROVIDER_ORDER.map(p => `
+        <button type="button" class="ai-co ai-${p}${ai.provider() === p && ai.hasKey(p) ? ' on' : ''}" data-pick="${p}">
+          <span class="ai-mark">${AI_MARK[p]}</span>
+          <b class="en">${ai.PROVIDERS[p].name}</b>
+          ${ai.PROVIDERS[p].free ? '<span class="ai-free">مجاني</span>' : ''}
+          ${ai.hasKey(p) ? `<span class="ai-has">${icon('check')}</span>` : ''}
+        </button>`).join('')}
+      </div>`;
+    s.setFoot(ai.hasKey() ? `<button type="button" class="btn grow" data-key-back>${icon('chev-right')}<span>رجوع</span></button>` : '');
+  };
+
+  // 2) that company's key
+  const drawKey = (p = ai.provider()) => {
+    if (!p) { drawPick(); return; }
+    const info = ai.PROVIDERS[p];
+    s.setTitle(`مفتاح ${info.name}`);
     s.body.innerHTML = `
       <div class="ai-key">
-        <div class="ai-logo">${icon('sparkle')}</div>
+        <div class="ai-logo ai-${p}">${AI_MARK[p]}</div>
         <label class="field"><span>API Key</span>
-          <input class="input en" type="password" dir="ltr" placeholder="sk-ant-…" autocomplete="off" spellcheck="false" data-key-in></label>
-        <a class="ai-link en" href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">console.anthropic.com/settings/keys</a>
+          <input class="input en" type="password" dir="ltr" placeholder="${esc(info.hint)}" autocomplete="off" spellcheck="false" data-key-in data-p="${p}"></label>
+        <a class="ai-link en" href="${esc(info.link)}" target="_blank" rel="noopener">${esc(info.link.replace(/^https:\/\//, ''))}</a>
       </div>`;
-    s.setFoot(`${ai.hasKey() ? `<button type="button" class="btn" data-key-del>${icon('trash')}<span>حذف المفتاح</span></button>` : ''}
-      ${ai.hasKey() ? `<button type="button" class="btn" data-key-back>${icon('chev-right')}<span>رجوع</span></button>` : ''}
+    s.setFoot(`<button type="button" class="btn" data-pick-open>${icon('chev-right')}<span>تغيير</span></button>
+      ${ai.hasKey(p) ? `<button type="button" class="btn" data-key-del data-p="${p}">${icon('trash')}<span>حذف المفتاح</span></button>` : ''}
       <button type="button" class="btn primary grow" data-key-save>${icon('check')}<span>حفظ وتجربة</span></button>`);
     s.body.querySelector('[data-key-in]').focus();
   };
@@ -1217,7 +1355,7 @@ function openAi(keyFirst = false) {
           <button type="button" class="${tab === 'ask' ? 'on' : ''}" data-tab="ask">${icon('quote')}<span>اسأل المعلم</span></button>
         </div>
         <span class="spacer"></span>
-        <button type="button" class="icon-btn" data-key-open aria-label="المفتاح" title="المفتاح">${icon('key')}</button>
+        <button type="button" class="ai-cur ai-${ai.provider()}" data-pick-open title="تغيير"><span class="ai-mark">${AI_MARK[ai.provider()] || ''}</span><span class="en">${esc(ai.providerName())}</span><span class="ai-cur-ch">تغيير</span></button>
       </div>
       <div class="ai-pane"></div>`;
     const pane = s.body.querySelector('.ai-pane');
@@ -1271,17 +1409,30 @@ function openAi(keyFirst = false) {
     const t = e.target;
     let b;
     if ((b = t.closest('[data-tab]'))) { tab = b.dataset.tab; lsSet('q:aiTab', tab); drawHome(); }
-    else if (t.closest('[data-key-open]')) drawKey();
+    else if (t.closest('[data-pick-open]')) drawPick();
+    else if ((b = t.closest('[data-pick]'))) {
+      const p = b.dataset.pick;
+      if (ai.hasKey(p)) { ai.setProvider(p); drawHome(); refreshAiButton(); } else drawKey(p);
+    }
     else if (t.closest('[data-key-back]')) drawHome();
-    else if (t.closest('[data-key-del]')) { ai.clearKey(); toast('تم الحذف'); drawKey(); }
+    else if ((b = t.closest('[data-key-del]'))) { ai.clearKey(b.dataset.p); toast('تم الحذف'); refreshAiButton(); drawKey(b.dataset.p); }
     else if ((b = t.closest('[data-key-save]'))) {
-      const k = s.body.querySelector('[data-key-in]')?.value.trim();
-      if (!k) return;
+      const input = s.body.querySelector('[data-key-in]');
+      const k = input?.value.trim();
+      if (!k) { input?.focus(); return; }
+      const p = input.dataset.p;
+      const before = ai.provider();
       b.disabled = true;
-      ai.setKey(k);
-      try { await ai.test(); toast('المفتاح يعمل', 'ok'); if (alive) drawHome(); }
-      catch (err) { toast(err.message || 'تعذر الاتصال', 'err'); if (err.kind === 'key') ai.clearKey(); }
-      finally { b.disabled = false; }
+      b.innerHTML = '<span class="spin"></span>';
+      ai.setProvider(p);
+      ai.setKey(k, p);
+      try { await ai.test(); toast('المفتاح يعمل', 'ok'); refreshAiButton(); if (alive) drawHome(); }
+      catch (err) {
+        toast(err.message || 'تعذر الاتصال', 'err');
+        if (err.kind === 'key') { ai.clearKey(p); if (before && before !== p) ai.setProvider(before); }
+      } finally {
+        if (b.isConnected) { b.disabled = false; b.innerHTML = `${icon('check')}<span>حفظ وتجربة</span>`; }
+      }
     } else if (t.closest('[data-smart-add]')) {
       const text = s.body.querySelector('.ai-text')?.value || '';
       if (!cleanWord(text)) return;
@@ -1298,6 +1449,15 @@ function openAi(keyFirst = false) {
     if (e.target.matches('.chat-in') && e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
   });
   if (keyFirst || !ai.hasKey()) drawKey(); else drawHome();
+}
+
+/** The ✨ button in the header shows the chosen company's mark once a key is saved. */
+function refreshAiButton() {
+  const b = $('#btnAi');
+  if (!b) return;
+  const p = ai.hasKey() ? ai.provider() : '';
+  b.classList.toggle('ready', !!p);
+  b.title = p ? `المساعد الذكي · ${ai.providerName(p)}` : 'المساعد الذكي';
 }
 
 function startImport(files, { text = '', items: preset = null, lessonId: presetLesson = '' } = {}) {
@@ -1657,7 +1817,7 @@ function startImport(files, { text = '', items: preset = null, lessonId: presetL
     else if (t.closest('[data-skip]')) { pos += BATCH; renderBatch($('.all-lesson', s.body)?.value || ''); }
     else if (t.closest('[data-save-all]')) saveBatch();
     else if (t.closest('[data-new-all]')) {
-      const name = await promptText({ title: 'درس جديد', placeholder: 'اسم الدرس' });
+      const name = await promptText({ title: 'درس جديد', value: store.nextLessonName(), placeholder: 'رقم أو اسم الدرس' });
       if (!name) return;
       const l = await store.addLesson(name);
       if (l) { fillAll(l.id); composers.forEach(c => c.setLesson(l.id)); }
