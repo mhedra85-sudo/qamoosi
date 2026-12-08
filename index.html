@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>قاموسي</title>
+  <meta name="description" content="قاموس إنجليزي عربي">
+  <meta name="theme-color" content="#2B4FC2">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="قاموسي">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="hdr" id="hdr">
+    <div class="wrap hdr-in">
+      <div class="brand"><img src="icons/icon.svg" alt="" width="38" height="38"><h1>قاموسي</h1>
+        <span class="total" id="totalWords" title="عدد الكلمات"><b class="en">0</b><span>كلمة</span></span></div>
+      <div class="search-box">
+        <span class="search-ic" data-icon="search"></span>
+        <input id="q" type="search" dir="auto" placeholder="بحث · Search" aria-label="بحث" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
+        <button type="button" id="qClear" class="icon-btn sm" aria-label="مسح" title="مسح" hidden><span data-icon="x"></span></button>
+      </div>
+      <div class="hdr-icons">
+        <span class="net-off" id="netOff" title="غير متصل" aria-label="غير متصل" hidden><span data-icon="wifi-off"></span></span>
+        <button type="button" class="icon-btn ai-btn" id="btnAi" aria-label="المساعد الذكي" title="المساعد الذكي"><span data-icon="sparkle"></span></button>
+        <button type="button" class="icon-btn" id="btnVoice" aria-label="النطق" title="النطق"><span data-icon="voice"></span></button>
+        <button type="button" class="icon-btn" id="btnMenu" aria-label="القائمة" title="القائمة"><span data-icon="menu"></span></button>
+      </div>
+    </div>
+  </header>
+
+  <div class="wrap">
+    <nav class="actions" id="actions">
+      <button type="button" class="btn primary act" id="btnAdd"><span data-icon="plus"></span><span>إضافة كلمة</span></button>
+      <button type="button" class="btn act" id="btnBulk"><span data-icon="list"></span><span>مجموعة كلمات</span></button>
+      <button type="button" class="btn act" id="btnCam"><span data-icon="camera"></span><span>تصوير</span></button>
+      <button type="button" class="btn act" id="btnImg"><span data-icon="image"></span><span>صورة / PDF</span></button>
+    </nav>
+    <div class="tabs" role="tablist">
+      <button type="button" class="tab" role="tab" data-view="az"><span>أبجدي</span><b id="cntWords">0</b></button>
+      <button type="button" class="tab" role="tab" data-view="lessons"><span>الدروس</span><b id="cntLessons">0</b></button>
+      <button type="button" class="tab" role="tab" data-view="grammar"><span>القواعد</span><b id="cntGrammar">0</b></button>
+      <button type="button" class="tab" role="tab" data-view="quiz"><span>اختبار</span></button>
+    </div>
+  </div>
+
+  <main class="wrap" id="main"></main>
+
+  <div class="selbar" id="selbar" hidden>
+    <div class="wrap selbar-in">
+      <button type="button" class="icon-btn" data-sel="clear" aria-label="إلغاء التحديد" title="إلغاء التحديد"><span data-icon="x"></span></button>
+      <b class="sel-count en" id="selCount">0</b>
+      <button type="button" class="btn sm" data-sel="all" id="selAll"></button>
+      <span class="spacer"></span>
+      <button type="button" class="btn sm" data-sel="move" aria-label="نقل" title="نقل"><span data-icon="move"></span><span class="lbl-sm">نقل</span></button>
+      <button type="button" class="btn sm" data-sel="delete" aria-label="حذف" title="حذف"><span data-icon="trash"></span><span class="lbl-sm">حذف</span></button>
+      <button type="button" class="btn sm primary" data-sel="pdf"><span data-icon="file"></span><span>PDF</span></button>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" popover="manual"></div>
+  <input type="file" id="fileImg" accept="image/*,application/pdf,.pdf" multiple hidden>
+  <input type="file" id="fileCam" accept="image/*" capture="environment" hidden>
+  <input type="file" id="fileBackup" accept=".json,application/json" hidden>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

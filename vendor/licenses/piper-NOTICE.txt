@@ -1,0 +1,4 @@
+piper_phonemize (espeak-ng + piper-phonemize) built by @diffusionstudio/piper-wasm 1.0.0.
+espeak-ng: GPL-3.0 https://github.com/espeak-ng/espeak-ng
+piper-phonemize: MIT https://github.com/rhasspy/piper-phonemize
+Voice models (downloaded on demand): rhasspy/piper-voices — VCTK and LibriTTS-R, CC-BY-4.0.

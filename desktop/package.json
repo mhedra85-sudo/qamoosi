@@ -1,0 +1,51 @@
+{
+  "name": "qamoosi",
+  "productName": "Qamoosi",
+  "version": "1.0.0",
+  "description": "قاموسي - قاموس إنجليزي عربي",
+  "author": "Qamoosi",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "node build.mjs"
+  },
+  "build": {
+    "appId": "app.qamoosi.dictionary",
+    "productName": "Qamoosi",
+    "copyright": "Qamoosi",
+    "files": [
+      "main.js",
+      "selftest.js",
+      "web/**/*"
+    ],
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "web/icons/icon-512.png"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "قاموسي",
+      "uninstallDisplayName": "قاموسي",
+      "artifactName": "Qamoosi-Setup-${version}.${ext}"
+    }
+  },
+  "devDependencies": {
+    "electron": "33.2.1",
+    "electron-builder": "25.1.8"
+  }
+}

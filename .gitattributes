@@ -1,0 +1,4 @@
+vendor/** -text
+*.png binary
+*.gz binary
+*.cmd text eol=crlf
