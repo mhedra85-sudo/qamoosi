@@ -12,6 +12,7 @@ import * as images from './images.js';
 import * as grammar from './grammar.js';
 import * as quiz from './quiz.js';
 import * as sync from './sync.js';
+import { mode as dbMode } from './db.js';
 
 const NONE = '__none';
 const SAMPLE = 'Hello! Welcome to your dictionary.';
@@ -30,6 +31,9 @@ const main = $('#main');
 async function boot() {
   hydrateIcons(document);
   try { await store.load(); } catch (e) { console.error(e); toast('خطأ في التخزين', 'err'); }
+  // without IndexedDB the app keeps working, but words are kept in a small temporary space and files can't be
+  // saved: say so plainly, so an empty list is never mistaken for lost words (and offer to try again)
+  if (dbMode() === 'fallback') $('#storageWarn').hidden = false;
   speech.neural.refresh();   // are the smart voices downloaded?
   bind();
   render();
@@ -75,6 +79,7 @@ function bind() {
     if (f) restoreBackup(f);
   });
   $('#btnVoice').addEventListener('click', () => openVoice());
+  $('#storageRetry').addEventListener('click', () => location.reload());
   $('#btnMenu').addEventListener('click', openMenu);
   $$('.tab').forEach(t => t.addEventListener('click', () => {
     if (ui.query) { $('#q').value = ''; setQuery(''); }
@@ -1041,9 +1046,12 @@ function openMenu() {
     else if (m === 'lesson') { s.close(); newLessonFlow(); }
     else if (m === 'pdf') { s.close(); openPdf({ mode: ui.selected.size ? 'selected' : 'all' }); }
     else if (m === 'backup') {
-      const blob = new Blob([JSON.stringify(await store.exportData(), null, 1)], { type: 'application/json' });
-      downloadBlob(blob, `qamoosi-backup-${today()}.json`);
-      toast('تم الحفظ', 'ok');
+      try {
+        const { exportBackup } = await import('./backup.js');
+        const blob = new Blob([JSON.stringify(await exportBackup(), null, 1)], { type: 'application/json' });
+        downloadBlob(blob, `hm-backup-${today()}.json`);
+        toast('تم الحفظ', 'ok');
+      } catch (e) { console.error(e); toast('تعذر الحفظ', 'err'); }
     }
     else if (m === 'restore') { s.close(); $('#fileBackup').click(); }
     else if (m === 'install' && installEvt) {
@@ -1055,21 +1063,38 @@ function openMenu() {
   });
 }
 
+/**
+ * Restore from a backup file: the whole file is checked first, then the user picks
+ * «استعادة» (the backup's version wins) or «دمج» (both kept). Nothing is deleted, and nothing is written
+ * unless everything can be written (one transaction).
+ */
 async function restoreBackup(file) {
-  let data;
-  try { data = JSON.parse(await file.text()); } catch { toast('ملف غير صالح', 'err'); return; }
-  if (!data || !Array.isArray(data.words)) { toast('ملف غير صالح', 'err'); return; }
-  const r = await choose({
-    title: `استعادة ${data.words.length} كلمة؟`,
-    buttons: [{ label: 'استعادة', value: 'ok', icon: 'upload', cls: 'primary' }, { label: 'إلغاء', value: null, cls: 'ghost' }],
+  let raw;
+  try { raw = JSON.parse(await file.text()); } catch { toast('الملف تالف', 'err'); return; }
+  const bk = await import('./backup.js');
+  let valid;
+  try { valid = bk.validateBackup(raw); } catch (e) { toast(e instanceof bk.BackupError ? e.message : 'ملف غير صالح', 'err'); return; }
+  const c = valid.counts;
+  const bad = Object.values(valid.skipped).reduce((a, b) => a + b, 0);
+  const info = [c.words && wordsLabel(c.words), c.lessons && `${c.lessons} درس`, c.grammar && `${c.grammar} قاعدة`,
+    c.quizzes && `${c.quizzes} نتيجة`, c.files && `${c.files} ملف`, bad && `${bad} عنصر تالف`].filter(Boolean).join(' · ');
+  const mode = await choose({
+    title: 'استعادة نسخة احتياطية',
+    info,
+    buttons: [
+      { label: 'استعادة', value: 'restore', icon: 'upload', cls: 'primary' },
+      { label: 'دمج', value: 'merge', icon: 'list' },
+      { label: 'إلغاء', value: null, cls: 'ghost' },
+    ],
   });
-  if (r !== 'ok') return;
+  if (!mode) return;
   try {
-    const res = await store.importData(data);
-    toast(`+${res.added}`, 'ok');
+    const r = await bk.importBackup(valid, mode);
+    const parts = [r.added && `+${wordsLabel(r.added)}`, r.updated && `${r.updated} تحديث`, r.skipped && `${r.skipped} تالف`].filter(Boolean);
+    toast(parts.length ? parts.join(' · ') : 'لا جديد', 'ok', 4200);
   } catch (e) {
     console.error(e);
-    toast('ملف غير صالح', 'err');
+    toast('تعذرت الاستعادة، لم يتغير شيء', 'err', 4200);
   }
 }
 
@@ -1211,6 +1236,8 @@ function openSync() {
         <div class="sync-stats">
           <div>${icon('users')}<b class="en" data-members>…</b></div>
           <div>${icon('cloud')}<span data-st>${esc(syncText(sync.getStatus()))}</span></div>
+          <div data-files${sync.getStatus().files.pending ? '' : ' hidden'}>${icon('paperclip')}<b class="en" data-files-n>${sync.getStatus().files.pending}</b>
+            <button type="button" class="btn sm ghost" data-retry-files${sync.getStatus().files.failed ? '' : ' hidden'}>${icon('refresh')}<span>إعادة المحاولة</span></button></div>
         </div>
         ${g.watch ? '' : `<label class="field sync-me"><span>اسمك</span><input class="input" type="text" dir="auto" maxlength="40" data-me value="${esc(sync.myName())}" placeholder="${esc('مثلاً: منى')}"></label>`}
       </div>`;
@@ -1218,22 +1245,54 @@ function openSync() {
       <button type="button" class="btn primary grow" data-now>${icon('refresh')}<span>مزامنة الآن</span></button>`);
     sync.memberCount().then(n => { const el = s.body.querySelector('[data-members]'); if (el) el.textContent = n || '—'; });
   };
-  unsub = sync.onStatus(st => { const el = s.body.querySelector('[data-st]'); if (el) el.textContent = syncText(st); });
+  unsub = sync.onStatus(st => {
+    const el = s.body.querySelector('[data-st]');
+    if (el) el.textContent = syncText(st);
+    // grammar attachments still waiting (or failing) to upload / download
+    const f = s.body.querySelector('[data-files]');
+    if (f) {
+      f.hidden = !st.files.pending;
+      f.querySelector('[data-files-n]').textContent = st.files.pending;
+      f.querySelector('[data-retry-files]').hidden = !st.files.failed;
+    }
+  });
 
+  // create / join; watch = silent follower
+  // what is already on this device is shared only if the user says so (1.2: no longer automatic)
+  const askShare = async watch => {
+    if (watch) return false;
+    const n = sync.localCounts();
+    const parts = [n.words && wordsLabel(n.words), n.lessons && `${n.lessons} درس`, n.grammar && `${n.grammar} قاعدة`, n.quizzes && `${n.quizzes} نتيجة`].filter(Boolean);
+    if (!parts.length) return false;
+    const r = await choose({
+      title: 'مشاركة محتوى الجهاز؟',
+      info: parts.join(' · '),
+      buttons: [
+        { label: 'مشاركة', value: 'yes', icon: 'users', cls: 'primary' },
+        { label: 'بدون مشاركة', value: 'no', icon: 'x' },
+        { label: 'إلغاء', value: null, cls: 'ghost' },
+      ],
+    });
+    return r === null ? null : r === 'yes';
+  };
   // create / join; watch = silent follower
   const enter = async (b, watch) => {
     if (b.matches('[data-create]')) {
       if (navigator.onLine === false) { toast('غير متصل', 'err'); return; }
+      const share = await askShare(watch);
+      if (share === null) return;
       busy(true);
-      try { await sync.createGroup(s.body.querySelector('[data-gname]').value, { watch }); toast(watch ? 'متابعة صامتة' : 'تم إنشاء المجموعة', 'ok'); draw(); }
+      try { await sync.createGroup(s.body.querySelector('[data-gname]').value, { watch, share }); toast(watch ? 'متابعة صامتة' : 'تم إنشاء المجموعة', 'ok'); draw(); }
       catch (err) { console.warn(err); toast('تعذر الإنشاء', 'err'); }
       busy(false);
     } else {
       const code = s.body.querySelector('[data-code]').value.trim();
       if (code.length < 6) { s.body.querySelector('[data-code]').focus(); return; }
       if (navigator.onLine === false) { toast('غير متصل', 'err'); return; }
+      const share = await askShare(watch);
+      if (share === null) return;
       busy(true);
-      try { await sync.joinGroup(code, { watch }); toast(watch ? 'متابعة صامتة' : 'تم الانضمام', 'ok'); draw(); }
+      try { await sync.joinGroup(code, { watch, share }); toast(watch ? 'متابعة صامتة' : 'تم الانضمام', 'ok'); draw(); }
       catch (err) { console.warn(err); toast(/not found|P0002/.test(err.message + err.code) ? 'الكود غير صحيح' : 'تعذر الانضمام', 'err'); }
       busy(false);
     }
@@ -1267,7 +1326,15 @@ function openSync() {
       sync.syncNow();
     } else if (t.closest('[data-leave]')) {
       const r = await choose({ title: 'مغادرة المجموعة؟', buttons: [{ label: 'مغادرة', value: 'ok', icon: 'x', cls: 'danger' }, { label: 'إلغاء', value: null, cls: 'ghost' }] });
-      if (r === 'ok') { await sync.leaveGroup(); showSyncDot(sync.getStatus()); draw(); }
+      if (r !== 'ok') return;
+      busy(true);
+      try { await sync.leaveGroup(); toast('تمت المغادرة', 'ok'); }
+      catch (err) { console.warn(err); toast(err.kind === 'offline' || navigator.onLine === false ? 'غير متصل' : 'تعذرت المغادرة', 'err'); }
+      busy(false);
+      showSyncDot(sync.getStatus());
+      draw();
+    } else if (t.closest('[data-retry-files]')) {
+      sync.retryFiles();
     }
   });
   s.el.addEventListener('input', e => {

@@ -975,6 +975,9 @@ body.selecting .toast { bottom: calc(96px + env(safe-area-inset-bottom)); }
 .q-res-sub.ok { color: var(--ok); }
 .q-res-sub .ic { width: 16px; height: 16px; }
 .sync-me { margin: 0; width: 100%; }
+.storage-warn { display: flex; align-items: center; gap: 10px; margin-top: 12px; padding: 10px 14px; border-radius: 14px; background: var(--danger-soft); color: var(--danger); }
+.storage-warn b { flex: 1; }
+.choice-info { margin: 0 0 14px; padding: 10px 14px; border-radius: 12px; background: var(--primary-soft); color: var(--primary-strong); font-weight: 700; text-align: center; }
 .sync-watch { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: 999px; background: var(--primary-soft); color: var(--primary); font-weight: 700; font-size: 14px; }
 .sync-watch .ic { width: 18px; height: 18px; }
 .sync-choice [data-create], .sync-choice [data-join] { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; touch-action: manipulation; }

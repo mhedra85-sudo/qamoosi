@@ -2,6 +2,9 @@
 <html lang="ar" dir="rtl">
 <head>
   <meta charset="utf-8">
+  <!-- only the app's own code may run (no injected or remote scripts); WebAssembly is allowed for the reading
+       (OCR) and smart-voice engines; online services are reached over https/wss only -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' data: blob: https: wss:; object-src 'none'; base-uri 'self'; form-action 'self'">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>H&amp;M</title>
   <meta name="description" content="قاموس إنجليزي عربي">
@@ -49,6 +52,10 @@
     <div class="wrap azbar" id="azbar" hidden><nav class="letters" id="letters" dir="ltr" aria-label="A–Z"></nav></div>
   </header>
 
+  <div class="wrap storage-warn" id="storageWarn" role="alert" hidden>
+    <span data-icon="alert"></span><b>التخزين غير متاح على هذا الجهاز</b>
+    <button type="button" class="btn sm" id="storageRetry"><span data-icon="refresh"></span><span>إعادة المحاولة</span></button>
+  </div>
   <main class="wrap" id="main"></main>
 
   <div class="selbar" id="selbar" hidden>

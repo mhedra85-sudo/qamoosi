@@ -2,3 +2,6 @@ desktop/node_modules/
 desktop/dist/
 desktop/web/
 .claude/
+/node_modules/
+/package.json
+/package-lock.json

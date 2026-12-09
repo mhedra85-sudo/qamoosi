@@ -7,10 +7,24 @@ const listeners = new Set();
 export function onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); }
 function emit(type) { listeners.forEach(fn => { try { fn({ type }); } catch (e) { console.error(e); } }); }
 
-// Sync hook: told about every local change (kind: 'word' | 'lesson' | 'grammar') so it can be shared.
-let changeHook = null;
+// Sharing with the group. Every local change is saved together with its entry in the send queue, in ONE
+// transaction (db.batch): if the app stops in the middle, either both are kept or neither — a change is never
+// saved without being queued, and a deleted record can't come back because its deletion was never sent.
+let queueHook = null;    // (kind, id, deleted) => send-queue record, or null when the device shares nothing
+let changeHook = null;   // told after a change is saved, so the sync can send it soon
+export function onQueue(fn) { queueHook = fn; }
 export function onLocalChange(fn) { changeHook = fn; }
-function changed(kind, id, deleted = false) { try { changeHook?.(kind, id, deleted); } catch (e) { console.error(e); } }
+const queued = (kind, id, deleted = false) => { try { return queueHook?.(kind, id, deleted) || null; } catch (e) { console.error(e); return null; } };
+/** Writes records + their send-queue entries atomically. changes: [[kind, id, deleted?], …] */
+async function commit(ops, changes = []) {
+  const out = changes.filter(Boolean).map(([k, id, del]) => queued(k, id, !!del)).filter(Boolean).map(e => ({ store: 'outbox', put: e }));
+  await db.batch([...ops, ...out]);
+  if (changes.length) { try { changeHook?.(); } catch (e) { console.error(e); } }
+}
+const stamp = r => r?.updatedAt || r?.createdAt || 0;
+// An edit is always newer than the version it replaces, even when that version came from a device whose
+// clock runs fast (otherwise a future time would block every later edit).
+const next = r => Math.max(Date.now(), stamp(r) + 1);
 // word fields that are shared with the group (stats, picture and recording info stay on each device)
 const SHARED_WORD_FIELDS = ['examples', 'note', 'sentence'];
 
@@ -38,9 +52,8 @@ export async function patchWord(id, patch) {
   const w = getWord(id);
   if (!w) return null;
   const shared = Object.keys(patch).some(k => SHARED_WORD_FIELDS.includes(k));
-  Object.assign(w, patch, shared ? { updatedAt: Date.now() } : {});
-  try { await db.put('words', w); } catch (e) { console.warn(e); }
-  if (shared) changed('word', id);
+  Object.assign(w, patch, shared ? { updatedAt: next(w) } : {});
+  try { await commit([{ store: 'words', put: w }], shared ? [['word', id]] : []); } catch (e) { console.warn(e); }
   return w;
 }
 
@@ -53,14 +66,13 @@ export async function saveTopic({ id = null, title, body = '', lessonId = '', fi
   const now = Date.now();
   const base = id ? getTopic(id) : null;
   const topic = base
-    ? { ...base, title, body, lessonId, files, updatedAt: now }
+    ? { ...base, title, body, lessonId, files, updatedAt: next(base) }
     : { id: uid('g'), title, body, lessonId, files, createdAt: now, updatedAt: now };
-  await db.put('grammar', topic);
+  await commit([{ store: 'grammar', put: topic }], [['grammar', topic.id]]);
   state.grammar = state.grammar.filter(g => g.id !== topic.id);
   state.grammar.push(topic);
   sortGrammar();
   emit('grammar');
-  changed('grammar', topic.id);
   return topic;
 }
 
@@ -68,33 +80,30 @@ export async function saveTopic({ id = null, title, body = '', lessonId = '', fi
 export async function patchTopic(id, fields) {
   const t = getTopic(id);
   if (!t) return null;
-  const topic = { ...t, ...fields, updatedAt: Date.now() };
-  await db.put('grammar', topic);
+  const topic = { ...t, ...fields, updatedAt: next(t) };
+  await commit([{ store: 'grammar', put: topic }], [['grammar', id]]);
   state.grammar = state.grammar.map(g => (g.id === id ? topic : g));
   emit('grammar');
-  changed('grammar', id);
   return topic;
 }
 
 export async function deleteTopic(id) {
   const t = getTopic(id);
   if (!t) return;
-  await db.removeMany('media', (t.files || []).map(f => f.id));
-  await db.removeMany('grammar', [id]);
+  // a file belongs to one topic only (its id is made for it), so it goes with the topic
+  await commit([...(t.files || []).map(f => ({ store: 'media', del: f.id })), { store: 'grammar', del: id }], [['grammar', id, true]]);
   state.grammar = state.grammar.filter(g => g.id !== id);
   emit('grammar');
-  changed('grammar', id, true);
 }
 
 /* ---------- quiz results (shared with the group so a supervisor can follow progress) ---------- */
 export async function addQuiz(result) {
   const now = Date.now();
   const q = { id: uid('q'), at: now, ...result, updatedAt: now };
-  await db.put('quizzes', q);
+  await commit([{ store: 'quizzes', put: q }], [['quiz', q.id]]);
   state.quizzes.push(q);
   sortQuizzes();
   emit('quiz');
-  changed('quiz', q.id);
   return q;
 }
 
@@ -141,43 +150,34 @@ export async function saveWord({ id = null, en, ar, lessonId = '', replaceId = n
     base = dup;
   }
   const word = base
-    ? { ...base, en, ar, lessonId: lessonId || '', updatedAt: now }
+    ? { ...base, en, ar, lessonId: lessonId || '', updatedAt: next(base) }
     : { id: uid('w'), en, ar, lessonId: lessonId || '', createdAt: now, updatedAt: now };
   if (base && normEn(base.en) !== normEn(en)) { delete word.sentence; delete word.rec; delete word.ipa; }
-  await db.put('words', word);
-  if (replaceId && replaceId !== word.id) await db.removeMany('words', [replaceId]);
+  const gone = replaceId && replaceId !== word.id ? replaceId : null;
+  await commit([{ store: 'words', put: word }, gone && { store: 'words', del: gone }], [['word', word.id], gone && ['word', gone, true]]);
   state.words = state.words.filter(w => w.id !== word.id && w.id !== replaceId);
   state.words.push(word);
   sortWords();
   emit('words');
-  changed('word', word.id);
-  if (replaceId && replaceId !== word.id) changed('word', replaceId, true);
   return word;
 }
 
 export async function deleteWords(ids) {
-  await db.removeMany('words', ids);
+  if (!ids.length) return;
+  await commit(ids.map(id => ({ store: 'words', del: id })), ids.map(id => ['word', id, true]));
   const set = new Set(ids);
   state.words = state.words.filter(w => !set.has(w.id));
   emit('words');
-  ids.forEach(id => changed('word', id, true));
 }
 
 export async function moveWords(ids, lessonId) {
   const set = new Set(ids);
-  const now = Date.now();
-  const changed = [];
-  state.words = state.words.map(w => {
-    if (!set.has(w.id)) return w;
-    const n = { ...w, lessonId: lessonId || '', updatedAt: now };
-    changed.push(n);
-    return n;
-  });
-  await db.putMany('words', changed);
+  const moved = state.words.filter(w => set.has(w.id)).map(w => ({ ...w, lessonId: lessonId || '', updatedAt: next(w) }));
+  await commit(moved.map(w => ({ store: 'words', put: w })), moved.map(w => ['word', w.id]));
+  const map = new Map(moved.map(w => [w.id, w]));
+  state.words = state.words.map(w => map.get(w.id) || w);
   emit('words');
-  changed.forEach(w => changedWord(w.id));
 }
-const changedWord = id => changed('word', id);
 
 export async function setSentence(id, sentence) {
   const w = getWord(id);
@@ -188,7 +188,6 @@ export async function setSentence(id, sentence) {
 
 /* ---------- changes from other devices ---------- */
 const DEVICE_ONLY = ['stats', 'img', 'rec'];
-const stamp = r => r?.updatedAt || r?.createdAt || 0;
 
 /** The shared form of a record, as sent to the group. */
 export function sharedRecord(kind, id) {
@@ -296,12 +295,12 @@ export async function addLesson(name) {
   if (!name) return null;
   const ex = state.lessons.find(l => normAny(l.name) === normAny(name));
   if (ex) return ex;
-  const lesson = { id: uid('l'), name, createdAt: Date.now(), updatedAt: Date.now() };
-  await db.put('lessons', lesson);
+  const now = Date.now();
+  const lesson = { id: uid('l'), name, createdAt: now, updatedAt: now };
+  await commit([{ store: 'lessons', put: lesson }], [['lesson', lesson.id]]);
   state.lessons.push(lesson);
   sortLessons();
   emit('lessons');
-  changed('lesson', lesson.id);
   return lesson;
 }
 
@@ -309,130 +308,53 @@ export async function renameLesson(id, name) {
   name = cleanWord(name);
   const l = getLesson(id);
   if (!l || !name) return;
-  const n = { ...l, name, updatedAt: Date.now() };
-  await db.put('lessons', n);
+  const n = { ...l, name, updatedAt: next(l) };
+  await commit([{ store: 'lessons', put: n }], [['lesson', id]]);
   state.lessons = state.lessons.map(x => (x.id === id ? n : x));
   sortLessons();
   emit('lessons');
-  changed('lesson', id);
 }
 
 export async function deleteLesson(id, withWords = false) {
   const affected = state.words.filter(w => w.lessonId === id);
-  if (withWords) {
-    await db.removeMany('words', affected.map(w => w.id));
-    state.words = state.words.filter(w => w.lessonId !== id);
-  } else {
-    const now = Date.now();
-    const changed = affected.map(w => ({ ...w, lessonId: '', updatedAt: now }));
-    await db.putMany('words', changed);
-    const map = new Map(changed.map(w => [w.id, w]));
-    state.words = state.words.map(w => map.get(w.id) || w);
-  }
-  await db.removeMany('lessons', [id]);
+  const freed = withWords ? [] : affected.map(w => ({ ...w, lessonId: '', updatedAt: next(w) }));
+  await commit([
+    ...(withWords ? affected.map(w => ({ store: 'words', del: w.id })) : freed.map(w => ({ store: 'words', put: w }))),
+    { store: 'lessons', del: id },
+  ], [...affected.map(w => ['word', w.id, withWords]), ['lesson', id, true]]);
+  if (withWords) state.words = state.words.filter(w => w.lessonId !== id);
+  else { const map = new Map(freed.map(w => [w.id, w])); state.words = state.words.map(w => map.get(w.id) || w); }
   state.lessons = state.lessons.filter(l => l.id !== id);
   emit('lessons');
-  affected.forEach(w => changed('word', w.id, withWords));
-  changed('lesson', id, true);
 }
 
-const blobToDataUrl = blob => new Promise((resolve, reject) => {
-  const r = new FileReader();
-  r.onload = () => resolve(r.result);
-  r.onerror = () => reject(r.error);
-  r.readAsDataURL(blob);
-});
+/* ---------- backups (js/backup.js plans, this writes) ---------- */
+/** The time to stamp on a new version of a record (always after the version it replaces). */
+export const nextStamp = r => next(r);
 
-/** Everything the user made, grammar attachments included (pictures and recordings can be fetched again). */
-export async function exportData() {
-  const media = [];
-  for (const t of state.grammar) {
-    for (const f of t.files || []) {
-      const m = await getMedia(f.id);
-      if (m?.blob) media.push({ id: f.id, name: f.name, type: f.type, data: await blobToDataUrl(m.blob) });
-    }
-  }
-  return {
-    app: 'qamoosi',
-    version: 2,
-    exportedAt: new Date().toISOString(),
-    lessons: state.lessons,
-    words: state.words,
-    grammar: state.grammar,
-    quizzes: state.quizzes,
-    media,
-  };
-}
-
-async function importGrammar(data) {
-  let n = 0;
-  for (const t of data.grammar || []) {
-    if (!t || !t.title || getTopic(t.id)) continue;
-    await db.put('grammar', t);
-    state.grammar.push(t);
-    changeHook?.('grammar', t.id, false);
-    n++;
-  }
-  for (const m of data.media || []) {
-    try { await putMedia(m.id, await (await fetch(m.data)).blob(), { name: m.name, type: m.type }); } catch { /* skip */ }
-  }
-  sortGrammar();
-  return n;
-}
-
-export async function importData(data) {
-  if (!data || !Array.isArray(data.words)) throw new Error('bad backup');
-  const now = Date.now();
-  const lessonMap = new Map();
-  const newLessons = [];
-  for (const l of data.lessons || []) {
-    if (!l || !l.name) continue;
-    const name = cleanWord(l.name);
-    const ex = state.lessons.find(x => x.id === l.id)
-      || state.lessons.find(x => normAny(x.name) === normAny(name))
-      || newLessons.find(x => normAny(x.name) === normAny(name));
-    if (ex) { lessonMap.set(l.id, ex.id); continue; }
-    const nl = { id: l.id || uid('l'), name, createdAt: l.createdAt || now };
-    newLessons.push(nl);
-    lessonMap.set(l.id, nl.id);
-  }
-  const byKey = new Map(state.words.map(w => [normEn(w.en), w]));
-  const changed = new Map();
-  let added = 0;
-  for (const w of data.words) {
-    if (!w || !w.en || !Array.isArray(w.ar)) continue;
-    const k = normEn(w.en);
-    const lessonId = lessonMap.get(w.lessonId) || '';
-    const ex = byKey.get(k);
-    let n;
-    if (ex) {
-      n = { ...ex, ar: uniqMeanings([...ex.ar, ...w.ar]), lessonId: ex.lessonId || lessonId, updatedAt: now };
-    } else {
-      n = { id: uid('w'), en: cleanWord(w.en), ar: uniqMeanings(w.ar), lessonId, createdAt: w.createdAt || now, updatedAt: now };
-      if (w.sentence) n.sentence = String(w.sentence);
-      if (!n.ar.length) continue;
-      added++;
-    }
-    byKey.set(k, n);
-    changed.set(n.id, n);
-  }
-  await db.putMany('lessons', newLessons);
-  await db.putMany('words', [...changed.values()]);
-  state.lessons.push(...newLessons);
-  state.words = [...byKey.values()];
-  sortLessons();
-  sortWords();
+/**
+ * Writes a planned backup import — words, lessons, topics, results and attached files — in ONE transaction,
+ * with their send-queue entries. If anything fails, nothing is written and the error is thrown.
+ */
+export async function applyImport({ words = [], lessons = [], grammar = [], quizzes = [], files = [] }) {
+  const ops = [
+    ...lessons.map(r => ({ store: 'lessons', put: r })),
+    ...words.map(r => ({ store: 'words', put: r })),
+    ...grammar.map(r => ({ store: 'grammar', put: r })),
+    ...quizzes.map(r => ({ store: 'quizzes', put: r })),
+    ...files.map(f => ({ store: 'media', put: { id: f.id, blob: f.blob, name: f.name, type: f.type, at: Date.now() } })),
+  ];
+  const changes = [
+    ...lessons.map(r => ['lesson', r.id]), ...words.map(r => ['word', r.id]),
+    ...grammar.map(r => ['grammar', r.id]), ...quizzes.map(r => ['quiz', r.id]),
+  ];
+  await commit(ops, changes);
+  const put = (list, recs) => { const ids = new Set(recs.map(r => r.id)); return [...list.filter(x => !ids.has(x.id)), ...recs]; };
+  state.lessons = put(state.lessons, lessons);
+  state.words = put(state.words, words);
+  state.grammar = put(state.grammar, grammar);
+  state.quizzes = put(state.quizzes, quizzes);
+  sortLessons(); sortWords(); sortGrammar(); sortQuizzes();
   emit('lessons');
-  newLessons.forEach(l => changeHook?.('lesson', l.id, false));
-  for (const id of changed.keys()) changeHook?.('word', id, false);
-  for (const q of data.quizzes || []) {
-    if (!q || !q.id || state.quizzes.some(x => x.id === q.id)) continue;
-    await db.put('quizzes', q);
-    state.quizzes.push(q);
-    changeHook?.('quiz', q.id, false);
-  }
-  sortQuizzes();
-  const topics = await importGrammar(data);
-  if (topics) emit('grammar');
-  return { added, updated: changed.size - added, topics };
+  emit('grammar');
 }

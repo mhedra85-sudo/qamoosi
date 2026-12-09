@@ -28,10 +28,10 @@ grant execute on function storage.foldername(text) to authenticated;
 create publication supabase_realtime;
 `;
 
-async function setup() {
+async function setup(schemaFile = './schema.sql') {
   const db = await PGlite.create({ extensions: { pgcrypto } });
   await db.exec(SHIM);
-  const schema = await readFile(new URL('./schema.sql', import.meta.url), 'utf8');
+  const schema = await readFile(new URL(schemaFile, import.meta.url), 'utf8');
   await db.exec(schema);
   await db.exec(schema);   // "safe to re-run": it is applied again on a live project after every change
   // Supabase grants table privileges to these roles by default
@@ -146,4 +146,46 @@ test('anonymous visitors cannot create groups; files follow membership', async (
   assert.equal((await as(A, () => q(`select name from storage.objects`))).length, 1);
   assert.equal((await as(C, () => q(`select name from storage.objects`))).length, 0);
   await assert.rejects(as(C, () => q(`insert into storage.objects (bucket_id, name) values ('files', $1)`, [`${g.id}/f2`])));
+});
+
+/* ---------------- 1.2: device clocks and quiz results ---------------- */
+const nowMs = () => Date.now();
+const upsertSql = `insert into public.items (group_id, kind, id, data, updated_at) values ($1, $2, $3, $4, $5)
+  on conflict (group_id, kind, id) do update set data = excluded.data, updated_at = excluded.updated_at, deleted = excluded.deleted`;
+
+test('1.2: a time far in the future is brought back, so later edits still win', async () => {
+  const { as, q } = await setup();
+  const [A, B] = [randomUUID(), randomUUID()];
+  const g = (await as(A, () => q(`select * from public.create_group('g', 'PC')`)))[0];
+  await as(B, () => q(`select public.join_group($1)`, [g.code]));
+  const year = 365 * 864e5;
+  await as(A, () => q(upsertSql, [g.id, 'word', 'w1', word('w1', 'clock', 1), nowMs() + year]));   // A's clock is a year ahead
+  const stored = Number((await as(A, () => q(`select updated_at from public.items where id = 'w1'`)))[0].updated_at);
+  assert.ok(stored <= nowMs() + 600000, 'future time was stored');
+  await as(B, () => q(upsertSql, [g.id, 'word', 'w1', word('w1', 'clocks', 2), nowMs() + 1000]));  // B edits a moment later
+  assert.equal((await as(A, () => q(`select data->>'en' as en from public.items where id = 'w1'`)))[0].en, 'clocks');
+  // a small difference (a few minutes ahead) is left alone
+  const soon = nowMs() + 120000;
+  await as(A, () => q(upsertSql, [g.id, 'word', 'w2', word('w2', 'x', 1), soon]));
+  assert.equal(Number((await as(A, () => q(`select updated_at from public.items where id = 'w2'`)))[0].updated_at), soon);
+});
+
+test('1.2: a quiz result can only be changed or deleted by the device that made it', async () => {
+  const { as, q } = await setup();
+  const [A, B] = [randomUUID(), randomUUID()];
+  const g = (await as(A, () => q(`select * from public.create_group('g', 'PC')`)))[0];
+  await as(B, () => q(`select public.join_group($1)`, [g.code]));
+  const res = s => JSON.stringify({ score: s, total: 10, by: 'Mona' });
+  await as(B, () => q(upsertSql, [g.id, 'quiz', 'q1', res(6), nowMs()]));
+  await as(A, () => q(upsertSql, [g.id, 'quiz', 'q1', res(10), nowMs() + 5000]));                 // A tries to change B's result
+  await as(A, () => q(`update public.items set deleted = true, updated_at = $1 where id = 'q1'`, [nowMs() + 6000]));   // or delete it
+  let row = (await as(A, () => q(`select (data->>'score')::int as score, deleted, updated_by from public.items where id = 'q1'`)))[0];
+  assert.deepEqual([row.score, row.deleted, row.updated_by], [6, false, B]);
+  await as(B, () => q(upsertSql, [g.id, 'quiz', 'q1', res(7), nowMs() + 7000]));                  // its maker can
+  row = (await as(A, () => q(`select (data->>'score')::int as score from public.items where id = 'q1'`)))[0];
+  assert.equal(row.score, 7);
+  // words stay shared: anyone in the group edits them
+  await as(B, () => q(upsertSql, [g.id, 'word', 'w1', word('w1', 'a', 1), nowMs()]));
+  await as(A, () => q(upsertSql, [g.id, 'word', 'w1', word('w1', 'b', 2), nowMs() + 1000]));
+  assert.equal((await as(B, () => q(`select data->>'en' as en from public.items where id = 'w1'`)))[0].en, 'b');
 });

@@ -54,12 +54,24 @@ create index if not exists items_pull on public.items (group_id, server_at);
 alter table public.items drop constraint if exists items_kind_check;
 alter table public.items add constraint items_kind_check check (kind in ('word', 'lesson', 'grammar', 'quiz'));
 
+-- newest edit wins (a deletion is an edit too); times more than 10 minutes ahead of the server are brought back
+-- to its time (a fast device clock can't freeze a record); a quiz result can only be changed by the device that
+-- made it. (Since 1.2.)
 create or replace function public.items_touch()
 returns trigger language plpgsql as $$
+declare
+  now_ms bigint := (extract(epoch from clock_timestamp()) * 1000)::bigint;
 begin
-  -- an older edit that arrives late never overwrites a newer one
-  if tg_op = 'UPDATE' and new.updated_at < old.updated_at then
-    return old;
+  if new.updated_at > now_ms + 600000 then
+    new.updated_at := now_ms;
+  end if;
+  if tg_op = 'UPDATE' then
+    if new.updated_at < old.updated_at then
+      return old;
+    end if;
+    if old.kind = 'quiz' and old.updated_by is distinct from auth.uid() then
+      return old;
+    end if;
   end if;
   new.server_at := clock_timestamp();
   new.updated_by := auth.uid();

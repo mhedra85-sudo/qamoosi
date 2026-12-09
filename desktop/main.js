@@ -79,6 +79,8 @@ function startUpdates(win) {
   setInterval(check, 6 * 60 * 60 * 1000);
 }
 
+const originOf = url => { try { return new URL(url).origin; } catch { return ''; } };
+
 function createWindow() {
   const win = new BrowserWindow({
     width: 1120,
@@ -97,8 +99,10 @@ function createWindow() {
     if (/^https?:/.test(url)) shell.openExternal(url);
     return { action: 'deny' };
   });
+  // the window only ever shows the app itself (compare the parsed origin: "startsWith" can be fooled by
+  // addresses like http://127.0.0.1:51807@other.site); everything else opens in the normal browser
   win.webContents.on('will-navigate', (e, url) => {
-    if (!url.startsWith(ORIGIN)) { e.preventDefault(); if (/^https?:/.test(url)) shell.openExternal(url); }
+    if (originOf(url) !== ORIGIN) { e.preventDefault(); if (/^https?:/.test(url)) shell.openExternal(url); }
   });
   win.loadURL(ORIGIN + '/');
   return win;
@@ -114,9 +118,11 @@ if (!SELFTEST && !app.requestSingleInstanceLock()) {
 
   app.whenReady().then(async () => {
     Menu.setApplicationMenu(null);
-    // camera for "تصوير"
-    session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(permission === 'media'));
-    session.defaultSession.setPermissionCheckHandler((_wc, permission) => permission === 'media');
+    // camera for "تصوير" — only for the app's own page, never for anything else
+    session.defaultSession.setPermissionRequestHandler((wc, permission, cb, details) =>
+      cb(permission === 'media' && originOf(details?.requestingUrl || wc.getURL()) === ORIGIN));
+    session.defaultSession.setPermissionCheckHandler((_wc, permission, requestingOrigin) =>
+      permission === 'media' && originOf(requestingOrigin) === ORIGIN);
     try {
       await startServer();
     } catch (err) {

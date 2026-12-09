@@ -45,11 +45,12 @@ export function sheet({ title = '', cls = '', onClose, headExtra = '' } = {}) {
 }
 
 /** Resolves with the chosen button's value, or null. */
-export function choose({ title, buttons }) {
+/** info: one short line under the title (e.g. counts), no explanations. */
+export function choose({ title, info = '', buttons }) {
   return new Promise(resolve => {
     let value = null;
     const s = sheet({ title, cls: 'small', onClose: () => resolve(value) });
-    s.body.innerHTML = `<div class="choice">${buttons.map((b, i) =>
+    s.body.innerHTML = `${info ? `<p class="choice-info">${esc(info)}</p>` : ''}<div class="choice">${buttons.map((b, i) =>
       `<button type="button" class="btn ${b.cls || ''}" data-i="${i}">${b.icon ? icon(b.icon) : ''}<span>${esc(b.label)}</span></button>`).join('')}</div>`;
     s.body.addEventListener('click', e => {
       const b = e.target.closest('[data-i]');
