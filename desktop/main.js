@@ -118,11 +118,12 @@ if (!SELFTEST && !app.requestSingleInstanceLock()) {
 
   app.whenReady().then(async () => {
     Menu.setApplicationMenu(null);
-    // camera for "تصوير" — only for the app's own page, never for anything else
+    // camera for "تصوير" and copying to the clipboard (e.g. the group code) — only for the app's own page
+    const ALLOWED = new Set(['media', 'clipboard-sanitized-write']);
     session.defaultSession.setPermissionRequestHandler((wc, permission, cb, details) =>
-      cb(permission === 'media' && originOf(details?.requestingUrl || wc.getURL()) === ORIGIN));
+      cb(ALLOWED.has(permission) && originOf(details?.requestingUrl || wc.getURL()) === ORIGIN));
     session.defaultSession.setPermissionCheckHandler((_wc, permission, requestingOrigin) =>
-      permission === 'media' && originOf(requestingOrigin) === ORIGIN);
+      ALLOWED.has(permission) && originOf(requestingOrigin) === ORIGIN);
     try {
       await startServer();
     } catch (err) {

@@ -81,6 +81,33 @@ export function promptText({ title, value = '', placeholder = '', okLabel = 'Ø­Ù
 }
 
 let toastTimer;
+/**
+ * Copies text. Tries the clipboard API, then the older copy command (it works where the API is blocked);
+ * returns false only when both fail. `inside`: an open dialog (the rest of the page is inert behind it).
+ */
+export async function copyText(text, inside = document.body) {
+  try { await navigator.clipboard.writeText(text); return true; } catch { /* blocked: try the older way */ }
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.setAttribute('readonly', '');
+  ta.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;';
+  inside.appendChild(ta);
+  let ok = false;
+  try { ta.focus(); ta.select(); ok = document.execCommand('copy'); } catch { ok = false; }
+  ta.remove();
+  return ok;
+}
+
+/** When copying is impossible: the text in a box, already selected, to copy by hand. */
+export function showToCopy(title, text) {
+  const s = sheet({ title, cls: 'small' });
+  s.body.innerHTML = `<input class="input en copy-box" type="text" dir="ltr" readonly value="${esc(text)}">`;
+  const input = s.body.querySelector('input');
+  input.focus();
+  input.select();
+  input.addEventListener('click', () => input.select());
+}
+
 export function toast(msg, kind = '', ms = 2300) {
   const el = document.getElementById('toast');
   if (!el) return;

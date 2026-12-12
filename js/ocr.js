@@ -34,7 +34,69 @@ function toGray(canvas) {
   return canvas;
 }
 
-/** Resized grayscale canvas: faster and usually more accurate OCR. */
+/**
+ * Evens out the light of a photo: the paper's brightness around each point is estimated (the brightest pixels of
+ * a small copy, spread a little and smoothed) and every pixel is divided by it. Shadows and dim corners become
+ * white paper again while the text stays dark — the OCR's single threshold then works on the whole page.
+ * On a phone photo with a shadow this took the result from 6/12 to 12/12 words. Skipped for dark images
+ * (light text on a dark background), where the idea doesn't hold.
+ */
+export function flattenLight(canvas) {
+  const W = canvas.width;
+  const H = canvas.height;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  const img = ctx.getImageData(0, 0, W, H);
+  const px = img.data;
+  let total = 0;
+  for (let i = 0; i < px.length; i += 64) total += px[i];
+  if (total / (px.length / 64) < 90) return canvas;
+  const S = 8;
+  const w = Math.ceil(W / S);
+  const h = Math.ceil(H / S);
+  const small = new Float32Array(w * h);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const v = px[(y * W + x) * 4];
+      const k = ((y / S) | 0) * w + ((x / S) | 0);
+      if (v > small[k]) small[k] = v;
+    }
+  }
+  const spread = (src, R, pick) => {
+    const out = new Float32Array(w * h);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        let acc = 0;
+        let n = 0;
+        for (let dy = -R; dy <= R; dy++) {
+          const yy = y + dy;
+          if (yy < 0 || yy >= h) continue;
+          for (let dx = -R; dx <= R; dx++) {
+            const xx = x + dx;
+            if (xx < 0 || xx >= w) continue;
+            const v = src[yy * w + xx];
+            if (pick === 'max') { if (v > acc) acc = v; } else { acc += v; n++; }
+          }
+        }
+        out[y * w + x] = pick === 'max' ? acc : acc / n;
+      }
+    }
+    return out;
+  };
+  const bg = spread(spread(small, 3, 'max'), 2, 'mean');   // wider than a letter, then smoothed
+  for (let y = 0; y < H; y++) {
+    const row = Math.min(h - 1, (y / S) | 0) * w;
+    for (let x = 0; x < W; x++) {
+      const b = Math.max(40, bg[row + Math.min(w - 1, (x / S) | 0)]);
+      const i = (y * W + x) * 4;
+      const v = Math.min(255, (px[i] / b) * 255);
+      px[i] = px[i + 1] = px[i + 2] = v;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  return canvas;
+}
+
+/** Resized grayscale canvas with even light: faster and more accurate OCR. */
 export async function prepareImage(blob) {
   let src;
   try { src = await createImageBitmap(blob); } catch { src = await loadImg(blob); }
@@ -49,14 +111,19 @@ export async function prepareImage(blob) {
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(src, 0, 0, c.width, c.height);
   src.close?.();
-  return toGray(c);
+  return flattenLight(toGray(c));
 }
 
+// Pages are always READ with both languages, whichever words are then kept (extractWords picks English or
+// Arabic): read as English only, the Arabic parts of a page (instructions, headings) came out as junk English
+// letters ("ji", "SEY", "gs"…) that ended up in the word list. Same speed in tests.
+const READ_LANGS = 'eng+ara';
+
 /** One OCR engine reused for many pages (much faster than one per page). */
-export async function createOcr(lang = 'eng') {
+export async function createOcr(_lang = 'eng') {
   await loadScript(TESSERACT);
   let report = () => {};
-  const worker = await window.Tesseract.createWorker(lang, 1, {
+  const worker = await window.Tesseract.createWorker(READ_LANGS, 1, {
     ...TESS_OPTIONS,
     logger: m => { if (m.status === 'recognizing text' && typeof m.progress === 'number') report(m.progress); },
   });
@@ -114,7 +181,7 @@ export async function pdfPageText(doc, n) {
 /** A scanned page as a grayscale canvas for OCR. */
 export async function pdfPageImage(doc, n) {
   const page = await doc.getPage(n);
-  const base = page.getViewport({ scale: 1 });
+  const base = page.getViewport({ scale: 1 });   // (a scanned page: rendered, then read like a photo)
   const scale = Math.min(3, 2200 / Math.max(base.width, base.height));
   const vp = page.getViewport({ scale });
   const c = document.createElement('canvas');
@@ -125,7 +192,7 @@ export async function pdfPageImage(doc, n) {
   ctx.fillRect(0, 0, c.width, c.height);
   await page.render({ canvasContext: ctx, viewport: vp }).promise;
   page.cleanup();
-  return toGray(c);
+  return flattenLight(toGray(c));
 }
 
 /* ---------------- words ---------------- */
@@ -159,7 +226,8 @@ export function extractWords(data, lang = 'eng') {
       out.push(it);
     }
   }
-  return out.filter(i => i.conf >= 25);
+  // words the OCR itself isn't sure about are left out (right words scored 91–96 in tests; junk was lower)
+  return out.filter(i => i.conf >= 60);
 }
 
 /** Merges words from many pages, keeping first-seen order. */

@@ -65,6 +65,8 @@ const SCRIPT = `(async () => {
     out.backup = { words: v.counts.words, skipped: Object.values(v.skipped).reduce((a, b) => a + b, 0) };
     out.pager = typeof (await import('/js/pager.js')).pullAll;
     out.storage = (await import('/js/db.js')).mode();
+    // copying the group code: the clipboard API must be allowed for the app's page
+    try { out.clipboard = (await (await import('/js/ui.js')).copyText('HM-COPY-TEST')) ? 'ok' : 'blocked'; } catch (e) { out.clipboard = 'ERR ' + e.message; }
     out.external = performance.getEntriesByType('resource').map(e => new URL(e.name).host).filter(h => h !== location.host);
   } catch (e) { out.error = String(e && e.stack || e); }
   return out;
@@ -83,6 +85,7 @@ function failures(o) {
   need(o.backup && o.backup.words >= 1 && o.backup.skipped === 0, 'backup round trip');
   need(o.pager === 'function', 'sync pager');
   need(o.storage === 'idb', 'IndexedDB storage');
+  need(o.clipboard === 'ok', 'copy to the clipboard: ' + o.clipboard);
   need(!(o.csp || []).length, 'security policy blocked: ' + (o.csp || []).join(', '));
   if (o.online) {
     need(o.human && o.human.us && o.human.uk, 'human pronunciation (online)');
@@ -101,6 +104,7 @@ module.exports = (win, outFile) => {
   };
   setTimeout(() => finish({ error: "timeout" }), 300000);
   win.webContents.once('did-finish-load', async () => {
-    try { finish(await win.webContents.executeJavaScript(SCRIPT)); } catch (e) { finish({ error: String(e) }); }
+    // userGesture: the script runs as if the user had clicked (copying to the clipboard needs that, like in the app)
+    try { finish(await win.webContents.executeJavaScript(SCRIPT, true)); } catch (e) { finish({ error: String(e) }); }
   });
 };

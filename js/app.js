@@ -2,7 +2,7 @@ import * as store from './store.js';
 import * as speech from './speech.js';
 import { $, $$, esc, normAny, normEn, normAr, isArabic, fmtDate, debounce, collator, lsGet, lsSet, markText, today, downloadBlob, cleanWord, wordsLabel } from './util.js';
 import { icon, hydrateIcons } from './icons.js';
-import { sheet, choose, promptText, toast, speakWith, pronounce, stopAll } from './ui.js';
+import { sheet, choose, promptText, toast, speakWith, pronounce, stopAll, copyText, showToCopy } from './ui.js';
 import * as audio from './audio.js';
 import { Composer } from './composer.js';
 import { findSentence, findExamples, highlight } from './sentence.js';
@@ -1321,7 +1321,9 @@ function openSync() {
       if (held === b) { held = null; return; }   // the click that ends a long press
       enter(b, false);
     } else if (t.closest('[data-copy]')) {
-      try { await navigator.clipboard.writeText(sync.group().code); toast('تم النسخ', 'ok'); } catch { /* ignore */ }
+      const code = sync.group()?.code || '';
+      if (await copyText(code, s.el)) toast('تم النسخ', 'ok');
+      else showToCopy('كود المجموعة', code);    // copying is blocked here: show it selected, to copy by hand
     } else if (t.closest('[data-now]')) {
       sync.syncNow();
     } else if (t.closest('[data-leave]')) {
