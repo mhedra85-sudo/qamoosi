@@ -18,45 +18,70 @@
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
-  <!-- one fixed band: name, search, tabs, add buttons and the A–Z strip stay on screen while scrolling -->
-  <header class="hdr" id="hdr">
-    <div class="wrap hdr-in">
-      <div class="brand"><img src="icons/icon.svg" alt="" width="42" height="42"><h1 class="brand-name" dir="ltr">H<i>&amp;</i>M</h1>
-        <span class="total" id="totalWords" title="عدد الكلمات"><b class="en">0</b><span>كلمة</span></span></div>
-      <div class="search-box">
-        <span class="search-ic" data-icon="search"></span>
-        <input id="q" type="search" dir="auto" placeholder="بحث · Search" aria-label="بحث" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
-        <button type="button" id="qClear" class="icon-btn sm" aria-label="مسح" title="مسح" hidden><span data-icon="x"></span></button>
+  <!-- layout (the user's standard look): navy sidebar on the right, white top bar, sections of colored tiles -->
+  <div class="shell">
+    <aside class="side" id="side" aria-label="القائمة">
+      <div class="side-brand">
+        <img src="icons/icon.svg" alt="" width="48" height="48">
+        <div><h1 class="brand-name" dir="ltr">H<i>&amp;</i>M</h1><small>قاموس إنجليزي عربي</small></div>
       </div>
-      <div class="hdr-icons">
-        <span class="net-off" id="netOff" title="غير متصل" aria-label="غير متصل" hidden><span data-icon="wifi-off"></span></span>
-        <button type="button" class="icon-btn ai-btn" id="btnAi" aria-label="المساعد الذكي" title="المساعد الذكي"><span data-icon="sparkle"></span></button>
-        <button type="button" class="icon-btn" id="btnVoice" aria-label="النطق" title="النطق"><span data-icon="voice"></span></button>
-        <button type="button" class="icon-btn" id="btnMenu" aria-label="القائمة" title="القائمة"><span data-icon="menu"></span></button>
-      </div>
-    </div>
-    <div class="wrap hdr-nav">
-      <div class="tabs" role="tablist">
-        <button type="button" class="tab" role="tab" data-view="az"><span>أبجدي</span><b id="cntWords">0</b></button>
-        <button type="button" class="tab" role="tab" data-view="lessons"><span>الدروس</span><b id="cntLessons">0</b></button>
-        <button type="button" class="tab" role="tab" data-view="grammar"><span>القواعد</span><b id="cntGrammar">0</b></button>
-        <button type="button" class="tab" role="tab" data-view="quiz"><span>اختبار</span></button>
-      </div>
-      <nav class="actions" id="actions">
-        <button type="button" class="btn primary act" id="btnAdd"><span data-icon="plus"></span><span>إضافة كلمة</span></button>
-        <button type="button" class="btn act" id="btnBulk"><span data-icon="list"></span><span>مجموعة كلمات</span></button>
-        <button type="button" class="btn act" id="btnCam"><span data-icon="camera"></span><span>تصوير</span></button>
-        <button type="button" class="btn act" id="btnImg"><span data-icon="image"></span><span>صورة / PDF</span></button>
+      <button type="button" class="side-me" data-m="sync">
+        <span class="side-av" id="meAv"><span data-icon="users"></span></span>
+        <span class="side-me-t"><b id="meName">حسابي</b><small id="meSync">بدون مزامنة</small></span>
+      </button>
+      <nav class="side-nav">
+        <button type="button" class="tab" data-view="home"><span data-icon="home"></span><span>الصفحة الرئيسية</span></button>
+        <button type="button" class="tab" data-view="az"><span data-icon="book"></span><span>أبجدي</span><b id="cntWords">0</b></button>
+        <button type="button" class="tab" data-view="lessons"><span data-icon="folder"></span><span>الدروس</span><b id="cntLessons">0</b></button>
+        <button type="button" class="tab" data-view="grammar"><span data-icon="scroll"></span><span>القواعد</span><b id="cntGrammar">0</b></button>
+        <button type="button" class="tab" data-view="quiz"><span data-icon="quiz"></span><span>اختبار</span></button>
+        <p class="side-h">إضافة</p>
+        <button type="button" class="side-item" id="btnBulk"><span data-icon="list"></span><span>مجموعة كلمات</span></button>
+        <button type="button" class="side-item" id="btnCam"><span data-icon="camera"></span><span>تصوير</span></button>
+        <button type="button" class="side-item" id="btnImg"><span data-icon="image"></span><span>صورة / PDF</span></button>
+        <p class="side-h">أدوات</p>
+        <button type="button" class="side-item" data-m="sync"><span data-icon="cloud"></span><span>المزامنة</span></button>
+        <button type="button" class="side-item" data-m="ai"><span data-icon="sparkle"></span><span>المساعد الذكي</span></button>
+        <button type="button" class="side-item" data-m="voice"><span data-icon="voice"></span><span>النطق</span></button>
+        <button type="button" class="side-item" data-m="pdf"><span data-icon="file"></span><span>تصدير PDF</span></button>
+        <button type="button" class="side-item" data-m="backup"><span data-icon="download"></span><span>نسخة احتياطية</span></button>
+        <button type="button" class="side-item" data-m="restore"><span data-icon="upload"></span><span>استعادة نسخة</span></button>
+        <button type="button" class="side-item" data-m="install" id="sideInstall" hidden><span data-icon="install"></span><span>تثبيت التطبيق</span></button>
       </nav>
-    </div>
-    <div class="wrap azbar" id="azbar" hidden><nav class="letters" id="letters" dir="ltr" aria-label="A–Z"></nav></div>
-  </header>
+    </aside>
+    <div class="side-shade" id="sideShade" hidden></div>
 
-  <div class="wrap storage-warn" id="storageWarn" role="alert" hidden>
-    <span data-icon="alert"></span><b>التخزين غير متاح على هذا الجهاز</b>
-    <button type="button" class="btn sm" id="storageRetry"><span data-icon="refresh"></span><span>إعادة المحاولة</span></button>
+    <div class="page">
+      <header class="hdr" id="hdr">
+        <div class="hdr-in">
+          <button type="button" class="icon-btn" id="btnMenu" aria-label="القائمة" title="القائمة"><span data-icon="menu"></span></button>
+          <div class="search-box">
+            <span class="search-ic" data-icon="search"></span>
+            <input id="q" type="search" dir="auto" placeholder="بحث · Search" aria-label="بحث" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
+            <button type="button" id="qClear" class="icon-btn sm" aria-label="مسح" title="مسح" hidden><span data-icon="x"></span></button>
+          </div>
+          <span class="spacer"></span>
+          <span class="net-off" id="netOff" title="غير متصل" aria-label="غير متصل" hidden><span data-icon="wifi-off"></span></span>
+          <span class="total" id="totalWords" title="عدد الكلمات"><b class="en">0</b><span>كلمة</span></span>
+          <button type="button" class="icon-btn ai-btn" id="btnAi" aria-label="المساعد الذكي" title="المساعد الذكي"><span data-icon="sparkle"></span></button>
+          <button type="button" class="icon-btn" id="btnVoice" aria-label="النطق" title="النطق"><span data-icon="voice"></span></button>
+          <button type="button" class="btn primary add-btn" id="btnAdd"><span data-icon="plus"></span><span>إضافة كلمة</span></button>
+        </div>
+        <div class="azbar" id="azbar" hidden><nav class="letters" id="letters" dir="ltr" aria-label="A–Z"></nav></div>
+      </header>
+
+      <div class="wrap storage-warn" id="storageWarn" role="alert" hidden>
+        <span data-icon="alert"></span><b>التخزين غير متاح على هذا الجهاز</b>
+        <button type="button" class="btn sm" id="storageRetry"><span data-icon="refresh"></span><span>إعادة المحاولة</span></button>
+      </div>
+      <main class="wrap" id="main"></main>
+
+      <footer class="foot">
+        <div class="foot-brand"><img src="icons/icon.svg" alt="" width="40" height="40"><b class="brand-name" dir="ltr">H<i>&amp;</i>M</b></div>
+        <small>قاموس إنجليزي عربي · <span class="en" dir="ltr">© 2026</span></small>
+      </footer>
+    </div>
   </div>
-  <main class="wrap" id="main"></main>
 
   <div class="selbar" id="selbar" hidden>
     <div class="wrap selbar-in">

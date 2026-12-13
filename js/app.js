@@ -18,7 +18,7 @@ const NONE = '__none';
 const SAMPLE = 'Hello! Welcome to your dictionary.';
 
 const ui = {
-  view: ['az', 'lessons', 'grammar', 'quiz'].includes(lsGet('q:view', 'az')) ? lsGet('q:view', 'az') : 'az',
+  view: 'home',   // the app opens on its home page (sections of tiles); the other views are one tap away
   lessonId: lsGet('q:lesson', ''),
   query: '',
   selected: new Set(),
@@ -80,7 +80,17 @@ function bind() {
   });
   $('#btnVoice').addEventListener('click', () => openVoice());
   $('#storageRetry').addEventListener('click', () => location.reload());
-  $('#btnMenu').addEventListener('click', openMenu);
+  // the sidebar: always shown on wide screens (the button folds it), slides in from the right on phones
+  $('#btnMenu').addEventListener('click', () => {
+    if (matchMedia('(min-width: 1000px)').matches) document.body.classList.toggle('side-min');
+    else if ($('#side').classList.contains('open')) closeSide(); else openSide();
+  });
+  $('#sideShade').addEventListener('click', closeSide);
+  $('#side').addEventListener('click', e => {
+    const m = e.target.closest('[data-m]');
+    if (m) { closeSide(); runMenu(m.dataset.m); } else if (e.target.closest('.tab, .side-item')) closeSide();
+  });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#side').classList.contains('open')) closeSide(); });
   $$('.tab').forEach(t => t.addEventListener('click', () => {
     if (ui.query) { $('#q').value = ''; setQuery(''); }
     setView(t.dataset.view);
@@ -112,12 +122,12 @@ function bind() {
   window.addEventListener('offline', net);
   net();
 
-  window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; });
-  window.addEventListener('appinstalled', () => { installEvt = null; });
+  window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; $('#sideInstall').hidden = false; });
+  window.addEventListener('appinstalled', () => { installEvt = null; $('#sideInstall').hidden = true; });
 }
 
 /* ================= state helpers ================= */
-const VIEWS = ['az', 'lessons', 'grammar', 'quiz'];
+const VIEWS = ['home', 'az', 'lessons', 'grammar', 'quiz'];
 function setView(v) {
   ui.view = VIEWS.includes(v) ? v : 'az';
   lsSet('q:view', ui.view);
@@ -177,7 +187,9 @@ function render() {
   else if (ui.view === 'lessons') renderLessons();
   else if (ui.view === 'grammar') { ui.list = []; grammar.render(main); }
   else if (ui.view === 'quiz') { ui.list = []; quiz.renderHome(main, quizContext()); }
+  else if (ui.view === 'home') { ui.list = []; renderHome(); }
   else renderAZ();
+  updateMe();
   updateSelBar();
 }
 
@@ -379,6 +391,8 @@ function onSelbarClick(e) {
 /* ================= main list events ================= */
 function onMainClick(e) {
   const t = e.target;
+  const tile = t.closest('[data-act]');
+  if (tile) { homeAction(tile.dataset.act); return; }
   const row = t.closest('.row');
   if (row) {
     const w = store.getWord(row.dataset.id);
@@ -1015,52 +1029,93 @@ function downloadAudioFlow() {
 }
 
 /* ================= menu / backup ================= */
-function openMenu() {
-  const s = sheet({ title: 'H&M', cls: 'menu-sheet' });
-  s.body.innerHTML = `
-    <div class="stats">
-      <div><b class="en">${store.state.words.length}</b><span>كلمة</span></div>
-      <div><b class="en">${store.state.lessons.length}</b><span>درس</span></div>
-    </div>
-    <div class="menu">
-      <button type="button" data-m="sync">${icon('cloud')}<span>المزامنة</span>${sync.group() ? `<b class="m-tag en">${sync.isWatching() ? icon('eye') : ''}${esc(sync.group().code)}</b>` : ''}</button>
-      <button type="button" data-m="ai">${icon('sparkle')}<span>المساعد الذكي</span></button>
-      <button type="button" data-m="bulk">${icon('list')}<span>إضافة مجموعة كلمات</span></button>
-      <button type="button" data-m="voice">${icon('voice')}<span>النطق</span></button>
-      <button type="button" data-m="audio">${icon('mic')}<span>تنزيل النطق</span></button>
-      <button type="button" data-m="lesson">${icon('folder-plus')}<span>درس جديد</span></button>
-      <button type="button" data-m="pdf">${icon('file')}<span>تصدير PDF</span></button>
-      <button type="button" data-m="backup">${icon('download')}<span>نسخة احتياطية</span></button>
-      <button type="button" data-m="restore">${icon('upload')}<span>استعادة نسخة</span></button>
-      ${installEvt ? `<button type="button" data-m="install">${icon('install')}<span>تثبيت التطبيق</span></button>` : ''}
+/* ================= sidebar, home page and the actions they share ================= */
+function openSide() { $('#side').classList.add('open'); $('#sideShade').hidden = false; document.documentElement.classList.add('lock'); }
+function closeSide() { $('#side').classList.remove('open'); $('#sideShade').hidden = true; document.documentElement.classList.remove('lock'); }
+
+/** The tools (sidebar «أدوات», home tiles). */
+async function runMenu(m) {
+  if (m === 'voice') openVoice();
+  else if (m === 'ai') openAi();
+  else if (m === 'sync') openSync();
+  else if (m === 'bulk') openBulk();
+  else if (m === 'audio') downloadAudioFlow();
+  else if (m === 'lesson') newLessonFlow();
+  else if (m === 'pdf') openPdf({ mode: ui.selected.size ? 'selected' : 'all' });
+  else if (m === 'backup') {
+    try {
+      const { exportBackup } = await import('./backup.js');
+      const blob = new Blob([JSON.stringify(await exportBackup(), null, 1)], { type: 'application/json' });
+      downloadBlob(blob, `hm-backup-${today()}.json`);
+      toast('تم الحفظ', 'ok');
+    } catch (e) { console.error(e); toast('تعذر الحفظ', 'err'); }
+  }
+  else if (m === 'restore') $('#fileBackup').click();
+  else if (m === 'install' && installEvt) {
+    installEvt.prompt();
+    try { await installEvt.userChoice; } catch { /* ignore */ }
+    installEvt = null;
+    $('#sideInstall').hidden = true;
+  }
+}
+
+/** Name and sync state in the sidebar's profile block. */
+function updateMe() {
+  const name = sync.myName();
+  $('#meName').textContent = name || 'حسابي';
+  $('#meAv').innerHTML = name ? `<b>${esc([...name][0])}</b>` : icon('users');
+  const g = sync.group();
+  $('#meSync').textContent = g ? (g.watch ? 'متابعة صامتة' : g.code) : 'بدون مزامنة';
+}
+
+// one color per section, like the user's other apps
+const HOME_SECTIONS = [
+  { title: 'إضافة الكلمات', color: 'blue', tiles: [['add', 'plus', 'إضافة كلمة'], ['bulk', 'list', 'مجموعة كلمات'], ['cam', 'camera', 'تصوير'], ['img', 'image', 'صورة / PDF']] },
+  { title: 'المذاكرة', color: 'green', tiles: [['v:az', 'book', 'أبجدي'], ['v:lessons', 'folder', 'الدروس'], ['v:grammar', 'scroll', 'القواعد'], ['m:lesson', 'folder-plus', 'درس جديد']] },
+  { title: 'الاختبارات', color: 'teal', tiles: [['v:quiz', 'quiz', 'اختبار'], ['m:ai', 'sparkle', 'المساعد الذكي']] },
+  { title: 'النطق', color: 'gold', tiles: [['m:voice', 'voice', 'النطق'], ['voices', 'users', 'اختيار الأصوات'], ['m:audio', 'mic', 'تنزيل النطق']] },
+  { title: 'البيانات', color: 'purple', tiles: [['m:sync', 'cloud', 'المزامنة'], ['m:pdf', 'file', 'تصدير PDF'], ['m:backup', 'download', 'نسخة احتياطية'], ['m:restore', 'upload', 'استعادة نسخة']] },
+];
+
+function homeAction(a) {
+  if (a === 'add') openEditor();
+  else if (a === 'bulk') openBulk();
+  else if (a === 'cam') openCamera();
+  else if (a === 'img') $('#fileImg').click();
+  else if (a === 'voices') openVoicePicker();
+  else if (a.startsWith('v:')) setView(a.slice(2));
+  else if (a.startsWith('m:')) runMenu(a.slice(2));
+}
+
+function renderHome() {
+  const s = store.state;
+  const qs = s.quizzes;
+  const avg = qs.length ? Math.round((qs.reduce((n, q) => n + q.score / q.total, 0) / qs.length) * 100) : 0;
+  const dayStart = new Date().setHours(0, 0, 0, 0);
+  const todayWords = s.words.filter(w => (w.createdAt || 0) >= dayStart).length;
+  const lastLesson = [...s.lessons].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))[0];
+  const stat = (cls, ic, label, n, foot) => `
+    <div class="stat-card ${cls}"><div class="stat-top"><span class="stat-ic">${icon(ic)}</span><b class="en">${n}</b></div>
+      <span class="stat-l">${label}</span><small class="stat-f">${foot}</small></div>`;
+  main.innerHTML = `
+    <div class="home">
+      ${HOME_SECTIONS.map(sec => `
+        <section class="hsec">
+          <h2 class="hsec-t">${sec.title}</h2>
+          <div class="tiles c-${sec.color}">${sec.tiles.map(([act, ic, label]) => `
+            <button type="button" class="tile" data-act="${act}"><span class="tile-ic">${icon(ic)}</span><span class="tile-l">${label}</span></button>`).join('')}
+          </div>
+        </section>`).join('')}
+      <section class="hsec">
+        <h2 class="hsec-t">إحصائيات</h2>
+        <div class="stat-cards">
+          ${stat('st-teal', 'book', 'الكلمات', s.words.length, todayWords ? `اليوم <b class="en">+${todayWords}</b>` : '&nbsp;')}
+          ${stat('st-purple', 'folder', 'الدروس', s.lessons.length, lastLesson ? esc(lastLesson.name) : '&nbsp;')}
+          ${stat('st-coral', 'scroll', 'القواعد', s.grammar.length, '&nbsp;')}
+          ${stat('st-blue', 'trophy', 'الاختبارات', qs.length, qs.length ? `المتوسط <b class="en">${avg}%</b>` : '&nbsp;')}
+        </div>
+      </section>
     </div>`;
-  s.body.addEventListener('click', async e => {
-    const b = e.target.closest('[data-m]');
-    if (!b) return;
-    const m = b.dataset.m;
-    if (m === 'voice') { s.close(); openVoice(); }
-    else if (m === 'ai') { s.close(); openAi(); }
-    else if (m === 'sync') { s.close(); openSync(); }
-    else if (m === 'bulk') { s.close(); openBulk(); }
-    else if (m === 'audio') { s.close(); downloadAudioFlow(); }
-    else if (m === 'lesson') { s.close(); newLessonFlow(); }
-    else if (m === 'pdf') { s.close(); openPdf({ mode: ui.selected.size ? 'selected' : 'all' }); }
-    else if (m === 'backup') {
-      try {
-        const { exportBackup } = await import('./backup.js');
-        const blob = new Blob([JSON.stringify(await exportBackup(), null, 1)], { type: 'application/json' });
-        downloadBlob(blob, `hm-backup-${today()}.json`);
-        toast('تم الحفظ', 'ok');
-      } catch (e) { console.error(e); toast('تعذر الحفظ', 'err'); }
-    }
-    else if (m === 'restore') { s.close(); $('#fileBackup').click(); }
-    else if (m === 'install' && installEvt) {
-      installEvt.prompt();
-      try { await installEvt.userChoice; } catch { /* ignore */ }
-      installEvt = null;
-      s.close();
-    }
-  });
 }
 
 /**
@@ -1186,6 +1241,7 @@ function openBulk() {
 
 /* ================= sync with a group of devices ================= */
 function showSyncDot(st) {
+  updateMe();
   const b = $('#btnMenu');
   const inGroup = !!sync.group();
   b.classList.toggle('has-dot', inGroup);
@@ -1341,7 +1397,7 @@ function openSync() {
   });
   s.el.addEventListener('input', e => {
     if (e.target.matches('[data-code]')) e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
-    else if (e.target.matches('[data-me]')) sync.setMyName(e.target.value);   // shown on this device's quiz results
+    else if (e.target.matches('[data-me]')) { sync.setMyName(e.target.value); updateMe(); }   // shown on this device's quiz results
   });
   draw();
 }
