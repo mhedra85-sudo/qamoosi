@@ -1,3 +1,4 @@
+import { normalizeText, arabicMeaning, damaged } from './quality.js';
 // Meaning suggestions from online sources, merged and de-duplicated.
 import { fetchJson, AR_RE, LATIN_RE, normAny, cleanWord, isOnline } from './util.js';
 
@@ -56,7 +57,7 @@ async function fromMyMemory(q, sl, tl) {
 }
 
 function clean(t, tl) {
-  t = cleanWord(String(t || '').replace(/^[\s"'«»“”(.,;:!?؟،]+|[\s"'«»“”).,;:!?؟،]+$/g, ''));
+  t = cleanWord(normalizeText(t).replace(/^[\s"'«»“”(.,;:!?؟،]+|[\s"'«»“”).,;:!?؟،]+$/g, ''));
   if (tl === 'en' && !/^[A-Z]{2,5}$/.test(t)) t = t.toLowerCase();
   return t;
 }
@@ -65,7 +66,7 @@ function valid(t, tl, q) {
   if (!t || t.length > 48) return false;
   if (normAny(t) === normAny(q)) return false;
   if (t.split(' ').length > (tl === 'ar' ? 6 : 4)) return false;
-  if (tl === 'ar') return AR_RE.test(t) && !LATIN_RE.test(t);
+  if (tl === 'ar') return arabicMeaning(t);
   return LATIN_RE.test(t) && !AR_RE.test(t);
 }
 
@@ -78,11 +79,12 @@ export async function translateText(text, sl = 'en', tl = 'ar') {
       const j = await fetchJson('https://translate.googleapis.com/translate_a/single?client=gtx'
         + `&sl=${sl}&tl=${tl}&dt=t&dj=1&q=${encodeURIComponent(t)}`);
       const out = (j.sentences || []).map(s => s.trans || '').join('').trim();
-      if (out) return out;
+      if (out && !damaged(out) && (tl !== 'ar' || AR_RE.test(out))) return normalizeText(out);
     } catch { /* try the second source */ }
     try {
       const j = await fetchJson(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(t)}&langpair=${sl}|${tl}`);
-      return cleanWord(j?.responseData?.translatedText || '');
+      const alt = cleanWord(normalizeText(j?.responseData?.translatedText));
+      return damaged(alt) || (tl === 'ar' && !AR_RE.test(alt)) ? '' : alt;
     } catch { return ''; }
   });
 }
@@ -128,8 +130,12 @@ export function lookup(query, dir = 'en-ar') {
     }
     const other = { label: 'أخرى', terms: [], weak: g.status !== 'fulfilled' };
     if (g.status === 'fulfilled') g.value.alts.forEach(t => push(other, t));
-    if (m.status === 'fulfilled') m.value.slice(0, 10).forEach(t => push(other, t));
     if (other.terms.length) groups.push(other);
+    if (m.status === 'fulfilled') {
+      const backup = { label: 'اقتراحات إضافية', terms: [], weak: true };
+      m.value.slice(0, 10).forEach(t => push(backup, t));
+      if (backup.terms.length) groups.push(backup);
+    }
     const res = { ok: g.status === 'fulfilled' || m.status === 'fulfilled', groups, google: g.status === 'fulfilled' };
     // only Google's answers are kept for the session: a word that fell back is asked again next time
     if (res.google && groups.length) cache.set(key, res);

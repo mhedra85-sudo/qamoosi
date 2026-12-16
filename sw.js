@@ -1,12 +1,12 @@
 // Offline support: the whole app (including fonts, PDF and text-reading libraries)
 // is stored on install, so everything except meanings/sentences works without internet.
-const VERSION = 'qamoosi-v20';
+const VERSION = 'qamoosi-v22';
 const APP = [
   './', 'index.html', 'manifest.webmanifest', 'css/style.css',
-  'js/app.js', 'js/store.js', 'js/db.js', 'js/util.js', 'js/icons.js', 'js/ui.js', 'js/composer.js',
+  'js/quality.js', 'js/documents.js', 'js/app.js', 'js/store.js', 'js/db.js', 'js/util.js', 'js/icons.js', 'js/ui.js', 'js/composer.js',
   'js/translate.js', 'js/speech.js', 'js/neural.js', 'js/audio.js', 'js/sentence.js', 'js/ocr.js', 'js/pdf.js',
-  'js/ai.js', 'js/images.js', 'js/grammar.js', 'js/quiz.js', 'js/sync.js', 'js/config.js', 'js/fixes.js', 'js/pager.js', 'js/backup.js',
-  'icons/icon-192.png',
+  'js/ai.js', 'js/images.js', 'js/grammar.js', 'js/quiz.js', 'js/questions.js', 'js/fixes.js', 'js/backup.js',
+  'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png',
 ];
 const VENDOR = [
   'vendor/html2canvas.min.js', 'vendor/jspdf.umd.min.js', 'vendor/pdfjs/pdf.min.mjs', 'vendor/pdfjs/pdf.worker.min.mjs',
@@ -16,7 +16,7 @@ const VENDOR = [
 ];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(VERSION).then(c => c.addAll([...APP, ...VENDOR])).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(VERSION).then(c => c.addAll([...APP, ...VENDOR].map(path => new Request(new URL(path, self.registration.scope), { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', e => {
@@ -33,33 +33,15 @@ self.addEventListener('fetch', e => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;   // online services go straight to the network
-  e.respondWith(url.pathname.includes('/vendor/') ? cacheFirst(req) : networkFirst(req));
+  if (!url.href.startsWith(self.registration.scope)) return;
+  e.respondWith(serve(req));
 });
 
-// app files: fresh copy when the local server is running, stored copy otherwise
-async function networkFirst(req) {
-  const cache = await caches.open(VERSION);
-  try {
-    const res = await fetch(req);
-    if (res.ok) cache.put(req, res.clone());
-    return res;
-  } catch (err) {
-    const hit = await cache.match(req, { ignoreSearch: true });
-    if (hit) return hit;
-    if (req.mode === 'navigate') {
-      const page = await cache.match('index.html');
-      if (page) return page;
-    }
-    throw err;
-  }
-}
-
-// libraries never change: serve the stored copy
-async function cacheFirst(req) {
+// Keep the app shell and its modules on the same release, even on a slow connection.
+async function serve(req) {
   const cache = await caches.open(VERSION);
   const hit = await cache.match(req, { ignoreSearch: true });
   if (hit) return hit;
-  const res = await fetch(req);
-  if (res.ok) cache.put(req, res.clone());
-  return res;
+  if (req.mode === 'navigate') return (await cache.match('index.html')) || fetch(req);
+  return fetch(req);
 }

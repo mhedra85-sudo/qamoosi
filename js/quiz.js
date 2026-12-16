@@ -3,7 +3,8 @@ import * as store from './store.js';
 import { esc, lsGet, lsSet } from './util.js';
 import { icon } from './icons.js';
 import { sheet, toast, pronounce, stopAll } from './ui.js';
-import { myName } from './sync.js';
+const myName = () => lsGet('q:me', '');
+import { ready, makeQuestions } from './questions.js';
 
 const TYPES = [
   { id: 'en2ar', label: 'إنجليزي ← عربي' },
@@ -13,7 +14,6 @@ const TYPES = [
 ];
 const COUNTS = [5, 10, 20, 30];
 
-const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 const meaning = w => w.ar.slice(0, 2).join('، ');
 const weak = w => (w.stats?.w || 0) > (w.stats?.c || 0) || ((w.stats?.w || 0) > 0 && (w.stats?.c || 0) < 2);
 
@@ -29,7 +29,7 @@ async function migrateOldHistory() {
   migrated = true;
   let old = [];
   try { old = JSON.parse(lsGet('q:quizHistory', '[]')); } catch { /* ignore */ }
-  if (!old.length) return;
+  if (!Array.isArray(old) || !old.length) return;
   for (const h of old.reverse()) await store.addQuiz({ score: h.score, total: h.total, at: h.at, by: myName(), type: '', wrong: [] });
   try { localStorage.removeItem('q:quizHistory'); } catch { /* ignore */ }
 }
@@ -87,7 +87,9 @@ function resultsHtml() {
 
 /** The quiz tab. ctx: { lessons: [{ id, name, n }], selected: [ids], wordsOfLesson(id) } */
 export function renderHome(main, ctx) {
-  const all = store.state.words;
+  const all = store.state.words.filter(ready);
+  ctx = { ...ctx, selected: ctx.selected.filter(id => ready(store.getWord(id))),
+    lessons: ctx.lessons.map(l => ({ ...l, n: ctx.wordsOfLesson(l.id).filter(ready).length })).filter(l => l.n) };
   const prefs = (() => { try { return JSON.parse(lsGet('q:quizPrefs', '{}')); } catch { return {}; } })();
   const weakWords = all.filter(weak);
   const scopes = [
@@ -96,21 +98,21 @@ export function renderHome(main, ctx) {
     ...(ctx.selected.length ? [{ id: 'selected', label: 'المحدد', n: ctx.selected.length }] : []),
     ...(weakWords.length ? [{ id: 'weak', label: 'الكلمات الصعبة', n: weakWords.length }] : []),
   ];
-  let scope = scopes.some(s => s.id === prefs.scope) ? prefs.scope : 'all';
+  let scope = scopes.some(s => s.id === prefs.scope) && (prefs.scope !== 'lesson' || ctx.lessons.length) ? prefs.scope : 'all';
   let type = TYPES.some(t => t.id === prefs.type) ? prefs.type : 'en2ar';
-  let count = prefs.count || 10;
+  let count = Math.max(1, Math.min(200, Math.floor(Number(prefs.count)) || 10));
   let lessonId = ctx.lessons.some(l => l.id === prefs.lessonId) ? prefs.lessonId : ctx.lessons[0]?.id || '';
 
   const pool = () => {
-    if (scope === 'lesson') return ctx.wordsOfLesson(lessonId);
+    if (scope === 'lesson') return ctx.wordsOfLesson(lessonId).filter(ready);
     if (scope === 'selected') return ctx.selected.map(id => store.getWord(id)).filter(Boolean);
     if (scope === 'weak') return all.filter(weak);
     return all;
   };
 
-  migrateOldHistory();
+  migrateOldHistory().catch(() => toast('تعذر استرجاع النتائج القديمة', 'err'));
   if (all.length < 2) {
-    main.innerHTML = `<div class="empty">${icon('quiz', 'empty-ic')}<p>أضف كلمتين على الأقل</p></div>` + resultsHtml();
+    main.innerHTML = `<div class="empty">${icon('quiz', 'empty-ic')}<p>أضف كلمتين بمعانيهما على الأقل</p></div>` + resultsHtml();
     return;
   }
 
@@ -142,7 +144,7 @@ export function renderHome(main, ctx) {
     const n = Math.max(1, Math.min(count, 200));
     const startBtn = root.querySelector('.q-start');
     startBtn.disabled = p.length < 2;
-    startBtn.querySelector('.cnt').textContent = p.length >= 2 ? Math.min(n, Math.max(n, 1)) : '';
+    startBtn.querySelector('.cnt').textContent = p.length >= 2 ? Math.min(n, p.length) : '';
     root.querySelectorAll('[data-n]').forEach(b => b.classList.toggle('on', +b.dataset.n === count));
     root.querySelectorAll('[data-t]').forEach(b => b.classList.toggle('on', b.dataset.t === type));
     lsSet('q:quizPrefs', JSON.stringify({ scope, type, count, lessonId }));
@@ -159,37 +161,29 @@ export function renderHome(main, ctx) {
     let b;
     if ((b = e.target.closest('[data-n]'))) { count = +b.dataset.n; root.querySelector('.q-num').value = count; sync(); }
     else if ((b = e.target.closest('[data-t]'))) { type = b.dataset.t; sync(); }
-    else if (e.target.closest('.q-start')) run(pool(), count, type);
+    else if (e.target.closest('.q-start')) run(pool(), count, type, scope === 'lesson' ? ctx.lessons.find(l => l.id === lessonId)?.name : 'اختبار');
   });
   sync();
 }
 
-function makeQuestions(pool, count, type) {
-  const words = shuffle(pool.slice());
-  // repeat the list if more questions are asked than there are words
-  const chosen = [];
-  while (chosen.length < count && words.length) chosen.push(...shuffle(words.slice()).slice(0, count - chosen.length));
-  const everyone = store.state.words;
-  return chosen.map(w => {
-    const t = type === 'mix' ? ['en2ar', 'ar2en', 'listen'][Math.floor(Math.random() * 3)] : type;
-    const others = shuffle((pool.length >= 4 ? pool : everyone).filter(x => x.id !== w.id && meaning(x) !== meaning(w))).slice(0, 3);
-    const opts = shuffle([w, ...others]);
-    return { w, t, opts, answer: opts.indexOf(w) };
-  });
-}
-
 /** Runs a quiz in a full sheet. */
-export function run(pool, count, type, title = 'اختبار') {
-  if (pool.length < 2) { toast('أضف كلمتين على الأقل'); return; }
-  const qs = makeQuestions(pool, count, type);
+export function run(pool, count, type, title = 'اختبار', candidates = pool) {
+  pool = pool.filter(ready);
+  if (!pool.length || candidates.filter(ready).length < 2) { toast('أضف كلمتين بمعانيهما على الأقل'); return; }
+  const qs = makeQuestions(pool, count, type, candidates);
+  if (!qs.length) { toast('اختر كلمات أكثر بمعانٍ مختلفة'); return; }
+  let finished = false;
+  let timer;
+  let recorded = false;
   let i = 0;
   let score = 0;
   let locked = false;
   const wrong = [];
-  const s = sheet({ title, cls: 'quiz-sheet', onClose: () => stopAll() });
+  const s = sheet({ title, cls: 'quiz-sheet', onClose: () => { clearTimeout(timer); stopAll(); } });
 
   const draw = () => {
     const q = qs[i];
+    s.body.scrollTop = 0;
     locked = false;
     s.setTitle(title);
     const prompt = q.t === 'en2ar'
@@ -206,11 +200,15 @@ export function run(pool, count, type, title = 'اختبار') {
       <div class="q-prompt">${prompt}</div>
       <div class="q-opts">${q.opts.map((o, k) => `<button type="button" class="q-opt" data-k="${k}">${label(o)}</button>`).join('')}</div>`;
     s.setFoot(`<button type="button" class="btn primary grow" data-next hidden>${icon('chev-left')}<span>${i + 1 < qs.length ? 'التالي' : 'النتيجة'}</span></button>`);
-    if (q.t === 'listen') setTimeout(() => pronounce(s.body.querySelector('.q-listen'), q.w, 'us'), 150);
+    if (q.t === 'listen') timer = setTimeout(() => {
+      if (s.el.open && !locked && qs[i] === q) pronounce(s.body.querySelector('.q-listen'), q.w, 'us');
+    }, 150);
   };
 
   const answer = k => {
-    if (locked) return;
+    if (finished || locked || !Number.isInteger(k) || !qs[i]?.opts[k]) return;
+    clearTimeout(timer);
+    stopAll();
     locked = true;
     const q = qs[i];
     const ok = k === q.answer;
@@ -222,41 +220,52 @@ export function run(pool, count, type, title = 'اختبار') {
     s.body.querySelector('.q-score b').textContent = score;
     const next = s.foot.querySelector('[data-next]');
     next.hidden = false;
-    if (ok) setTimeout(() => { if (s.el.open && qs[i] === q) go(); }, 900);
+    s.body.querySelector('.bar').style.width = Math.round((i+1)*100/qs.length)+'%';
+    if (i+1 === qs.length) record();
+    if (ok) timer = setTimeout(() => { if (s.el.open && qs[i] === q) go(); }, 900);
   };
 
-  const go = () => { stopAll(); i++; if (i < qs.length) draw(); else finish(); };
+  const go = () => { if (!locked || finished) return; clearTimeout(timer); stopAll(); i++; if (i < qs.length) draw(); else finish(); };
 
-  const finish = () => {
-    const pct = Math.round((score / qs.length) * 100);
-    const uniqueWrong = [...new Map(wrong.map(w => [w.id, w])).values()];
+  const record = () => {
+    if (recorded) return;
+    recorded = true;
     store.addQuiz({
       score, total: qs.length, type, title: title === 'اختبار' ? '' : title, by: myName(),
-      wrong: uniqueWrong.map(w => ({ en: w.en, ar: meaning(w) })),
-    });
+      wrong: wrong.map(w => ({ en: w.en, ar: meaning(w) })),
+    }).catch(() => toast('تعذر حفظ نتيجة الاختبار على الجهاز', 'err'));
+  };
+
+  const finish = () => {
+    finished = true;
+    s.body.scrollTop = 0;
+    const pct = Math.round((score / qs.length) * 100);
+    const uniqueWrong = wrong;
     s.body.innerHTML = `
       <div class="q-done">
         <div class="q-trophy${pct >= 80 ? ' gold' : ''}">${icon('trophy')}</div>
         <div class="q-pct en">${pct}%</div>
-        <div class="q-sum"><b class="en">${score}</b> / <span class="en">${qs.length}</span></div>
+        <div class="q-sum" dir="ltr"><b class="en">${score}</b> / <span class="en">${qs.length}</span></div>
         ${uniqueWrong.length ? `<h3 class="sec-t">الأخطاء</h3><div class="q-wrong">${uniqueWrong.map(w => `
           <div class="q-w"><b class="en" dir="ltr">${esc(w.en)}</b><span>${esc(meaning(w))}</span></div>`).join('')}</div>` : ''}
       </div>`;
     s.setFoot(`${uniqueWrong.length ? `<button type="button" class="btn" data-again-wrong>${icon('refresh')}<span>إعادة الأخطاء</span></button>` : ''}
       <button type="button" class="btn primary grow" data-again>${icon('quiz')}<span>اختبار جديد</span></button>`);
-    s.foot.querySelector('[data-again-wrong]')?.addEventListener('click', () => { s.close(); run(uniqueWrong, Math.max(uniqueWrong.length, Math.min(10, uniqueWrong.length * 2)), type, title); });
-    s.foot.querySelector('[data-again]').addEventListener('click', () => { s.close(); run(pool, count, type, title); });
+    s.foot.querySelector('[data-again-wrong]')?.addEventListener('click', () => { s.close(); run(uniqueWrong, uniqueWrong.length, type, title, candidates); });
+    s.foot.querySelector('[data-again]').addEventListener('click', () => { s.close(); run(candidates, count, type, title); });
   };
 
   s.el.addEventListener('click', e => {
     let b;
     if ((b = e.target.closest('.q-opt'))) answer(+b.dataset.k);
-    else if ((b = e.target.closest('[data-say]'))) pronounce(b, qs[i].w, b.dataset.say);
+    else if ((b = e.target.closest('[data-say]'))) { clearTimeout(timer); pronounce(b, qs[i].w, b.dataset.say); }
     else if (e.target.closest('[data-next]')) go();
   });
   s.el.addEventListener('keydown', e => {
+    if (e.repeat && e.key === 'Enter') e.preventDefault();
+    if (finished || e.repeat) return;
     if (/^[1-4]$/.test(e.key) && !locked) answer(+e.key - 1);
-    else if (e.key === 'Enter' && locked) { e.preventDefault(); go(); }
+    else if (e.key === 'Enter' && locked && !e.target.closest('[data-say]')) { e.preventDefault(); go(); }
   });
   draw();
 }

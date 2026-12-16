@@ -15,7 +15,7 @@ import { uid, normEn, normAny, cleanWord } from './util.js';
 
 export const FORMAT = 3;          // 1, 2: versions 1.0–1.1 (restore keeps working); 3: since 1.2
 const MAX = {
-  id: 80, en: 120, meaning: 160, meanings: 30, name: 160, title: 200, body: 200000, note: 4000, sentence: 600,
+  id: 80, en: 800, meaning: 800, meanings: 30, name: 160, title: 200, body: 200000, note: 4000, sentence: 600,
   exText: 800, examples: 30, extra: 300, quizItems: 500, by: 80, fileName: 200, fileType: 100, files: 50,
   fileBytes: 25 * 1024 * 1024, totalBytes: 400 * 1024 * 1024,
 };
@@ -79,7 +79,7 @@ function cleanWordRec(w, now) {
     id: idOf(w.id), en: cleanWord(str(w.en, MAX.en, { required: true })), ar,
     lessonId: idOf(w.lessonId), createdAt: time(w.createdAt, now), updatedAt: time(w.updatedAt, now),
   };
-  if (!ar.length) throw new Error('no meaning');
+  if (!ar.length && (!Array.isArray(w.ar) || w.ar.length)) throw new Error('no meaning');
   const ex = pairs(w.examples, MAX.examples);
   if (ex.length) out.examples = ex;
   const note = str(w.note, MAX.note);
@@ -315,7 +315,7 @@ export function planImport(valid, mode = 'merge') {
   return { ...out, report };
 }
 
-/** Validated backup → written on the device in one transaction (shared with the group like any edit). */
+/** Validated backup → written on the device in one transaction. */
 export async function importBackup(valid, mode = 'merge') {
   const plan = planImport(valid, mode);
   await store.applyImport(plan);

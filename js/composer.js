@@ -32,7 +32,7 @@ export class Composer {
       <div class="cmp-cands"></div>
       <div class="cmp-groups"></div>
       <div class="cmp-custom">
-        <input class="input" type="text" dir="rtl" placeholder="معنى آخر" autocomplete="off" enterkeyhint="done">
+        <input class="input" type="text" dir="rtl" placeholder="اكتب المعنى هنا" autocomplete="off" enterkeyhint="done">
         <button type="button" class="btn icon-only" data-add-custom aria-label="إضافة معنى" title="إضافة معنى">${icon('plus')}</button>
       </div>
       <div class="cmp-lesson">
@@ -50,10 +50,21 @@ export class Composer {
 
     this.input.value = word;
     const later = debounce(() => this.run(), 650);
-    this.input.addEventListener('input', () => { this.changed(); later(); });
+    this.input.addEventListener('input', () => {
+      this.req++;
+      if (normEn(this.word) !== this.lastLooked) {
+        this.dropSuggestions();
+        this.lastLooked = '';
+        this.checkDup(this.word);
+        this.render();
+      }
+      this.changed();
+      later();
+    });
     this.input.addEventListener('keydown', e => {
       if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); this.run(); }
     });
+    this.customIn.addEventListener('input', () => this.changed());
     this.customIn.addEventListener('keydown', e => {
       if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); this.addCustom(); }
     });
@@ -98,10 +109,12 @@ export class Composer {
 
   get word() { return cleanWord(this.input.value); }
   get selCount() { return this.items.filter(i => i.sel).length; }
-  isValid() { const w = this.word; return !!w && !isArabic(w) && this.selCount > 0; }
+  isValid() { const w = this.word; return !!w && !isArabic(w) && (this.selCount > 0 || !!cleanWord(this.customIn.value) || ((!navigator.onLine || this.status === 'offline') && !this.originalId)); }
 
   getValue() {
+    this.checkDup(this.word);
     const ar = this.order().flatMap(g => g.items.filter(i => i.sel).map(i => i.text));
+    if (cleanWord(this.customIn.value)) ar.push(cleanWord(this.customIn.value));
     return {
       id: this.targetId,
       en: this.word,
@@ -153,10 +166,11 @@ export class Composer {
 
     this.cands = null;
     this.checkDup(v);
-    if (!initial && normEn(v) === this.lastLooked) { this.render(); this.changed(); return; }
+    if (!initial && normEn(v) === this.lastLooked && this.status !== 'loading') { this.render(); this.changed(); return; }
     this.lastLooked = normEn(v);
     this.status = 'loading';
     this.render();
+    this.changed();
     let res;
     try { res = await lookup(v, 'en-ar'); } catch { res = { ok: false, groups: [] }; }
     if (id !== this.req) return;
@@ -274,7 +288,7 @@ export class Composer {
   render() {
     const flags = [];
     if (this.status === 'loading') flags.push('<span class="spin" role="progressbar" aria-label="..."></span>');
-    if (this.status === 'offline') flags.push(`<span class="flag warn">${icon('wifi-off')}<span>غير متصل</span></span>`);
+    if (this.status === 'offline') flags.push(`<span class="flag warn">${icon('wifi-off')}<span>غير متصل · يمكنك حفظ الكلمة وإضافة المعنى لاحقًا</span></span>`);
     if (this.dupId) flags.push(`<span class="flag ok">${icon('check')}<span>موجودة</span></span>`);
     this.statusEl.innerHTML = flags.join('');
     this.statusEl.hidden = !flags.length;

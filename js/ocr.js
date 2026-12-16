@@ -1,3 +1,4 @@
+import { tokens, damaged, normalizeText } from './quality.js';
 // Reading words from images and PDF files. Everything runs locally (works offline).
 import { loadScript } from './util.js';
 
@@ -171,11 +172,15 @@ export async function pdfPageText(doc, n) {
   const page = await doc.getPage(n);
   const tc = await page.getTextContent();
   let text = '';
-  for (const it of tc.items) text += (it.str || '') + (it.hasEOL ? '\n' : ' ');
-  text = text.normalize('NFKC').replace(/-\s*\n\s*/g, '');   // join words split at line ends
+  const content = tc.items.filter(it => it.str?.trim());
+  if (content.length && content.every(it => it.transform && it.height > 0)) {
+    text = rowsFromBoxes(content.map(it => ({ text:it.str, x:it.transform[4], y:-it.transform[5], h:it.height })))
+      .map(row => row.text).join('\n');
+  } else for (const it of tc.items) text += (it.str || '') + (it.hasEOL ? '\n' : ' ');
+  text = normalizeText(text).replace(/-\s*\n\s*/g, '');   // join words split at line ends
   page.cleanup();
   const letters = (text.match(/[A-Za-zء-ي]/g) || []).length;
-  return letters >= 12 ? text : '';
+  return !damaged(text) && (letters >= 12 || (language(text) === 3 && letters >= 4)) ? text : '';
 }
 
 /** A scanned page as a grayscale canvas for OCR. */
@@ -205,16 +210,14 @@ const STOP_AR = new Set('في من على إلى الى عن مع هذا هذه 
 /** Unique words in reading order: [{ word, conf, stop }] — data is Tesseract output or { text }. */
 export function extractWords(data, lang = 'eng') {
   const ar = lang === 'ara';
-  const re = ar ? /[ء-ي]{2,}/g : /[A-Za-z][A-Za-z'’-]*[A-Za-z]|[A-Za-z]/g;
   const source = data.words?.length
-    ? data.words.map(w => ({ t: w.text || '', c: w.confidence ?? 100 }))
+    ? data.words.map(w => ({ t: w.text || '', c: w.confidence ?? 0 }))
     : [{ t: data.text || '', c: 100 }];
   const seen = new Map();
   const out = [];
   for (const { t, c } of source) {
-    const text = ar ? t.replace(/[ً-ٟـ]/g, '') : t;
-    for (let w of text.match(re) || []) {
-      w = w.replace(/’/g, "'").replace(/^['-]+|['-]+$/g, '');
+    if (c < 80) continue;
+    for (let w of tokens(t, ar)) {
       if (!ar) {
         if (w.length < 2) continue;
         if (!/^[A-Z]{2,5}$/.test(w)) w = w.toLowerCase();
@@ -226,8 +229,7 @@ export function extractWords(data, lang = 'eng') {
       out.push(it);
     }
   }
-  // words the OCR itself isn't sure about are left out (right words scored 91–96 in tests; junk was lower)
-  return out.filter(i => i.conf >= 60);
+  return out;
 }
 
 /** Merges words from many pages, keeping first-seen order. */
@@ -237,10 +239,85 @@ export class WordCollector {
     for (const it of items) {
       const k = it.word.toLowerCase();
       const ex = this.map.get(k);
-      if (ex) { ex.conf = Math.max(ex.conf, it.conf); continue; }
+      if (ex) {
+        ex.conf = Math.max(ex.conf, it.conf);
+        if (it.ar?.length) { ex.ar = [...new Set([...(ex.ar || []), ...it.ar])]; ex.stop = false; }
+        continue;
+      }
       const n = { ...it };
       this.map.set(k, n);
       this.list.push(n);
     }
   }
+}
+
+// Keep each bilingual row together even if OCR read the columns separately.
+function rowsFromBoxes(boxes) {
+  const rows = [];
+  for (const box of boxes.sort((a,b) => a.y-b.y)) {
+    let row = rows.at(-1);
+    if (!row || Math.abs(row.y-box.y) > Math.min(row.h,box.h)*0.52) {
+      row = { ...box, cells: [] };
+      rows.push(row);
+    }
+    row.cells.push(box);
+  }
+  return rows.map(({cells}) => {
+    const words = cells.sort((a,b) => a.x-b.x);
+    // Arabic text within a PDF item is already logical. Only reverse item order.
+    for (let i = 0; i < words.length;) {
+      if (!/[ء-ي]/.test(words[i].text) || /[a-z]/i.test(words[i].text)) { i++; continue; }
+      let j = i+1;
+      while (j < words.length && /[ء-ي]/.test(words[j].text) && !/[a-z]/i.test(words[j].text)) j++;
+      words.splice(i, j-i, ...words.slice(i,j).reverse());
+      i = j;
+    }
+    return { text: words.map(w => w.text).join(' '), words };
+  });
+}
+
+const language = s => (/[a-z]/i.test(s) ? 1 : 0) + (/[ء-غف-ي]/.test(s) ? 2 : 0);
+const strip = s => s.trim().replace(/^(?:[\d٠-٩]+[.)-]\s*|[-=→←↔•–—:|,،;"“”\s])+/u,'')
+  .replace(/[-=→←↔•–—:|,،;"“”\s]+$/u,'').replace(/\s+/g,' ');
+
+function pair(line) {
+  if (damaged(line) || language(line) !== 3) return null;
+  const first = line.search(/[a-z]/i) < line.search(/[ء-غف-ي]/);
+  const at = first ? line.search(/[ء-غف-ي]/) : line.search(/[a-z]/i);
+  const left = strip(line.slice(0,at)), right = strip(line.slice(at));
+  const [word,ar] = first ? [left,right] : [right,left];
+  if (language(word)!==1 || language(ar)!==2 || !/[ء-غف-ي]{2}/.test(ar.replace(/[ً-ٟـ]/g,''))) return null;
+  if (word.length > 800 || ar.length > 800 || /[^\p{L}\p{M}\p{N}\p{P}\s+]/u.test(word+ar)) return null;
+  if (/^(english|word|words|sentence|sentences)$/i.test(word) && /^(العربية|عربي|الترجمة|المعنى|الكلمة|الجملة)$/.test(ar)) return null;
+  if (!tokens(word,false).length && !/^[ai]$/i.test(word)) return null;
+  return { word, ar: [ar], conf: 100, stop: false };
+}
+
+export function importEntries(data, lang = 'eng', plain = null) {
+  if (data.words?.length && !data.words.every(w => w.bbox) && !data.lines?.length) return extractWords(data,lang);
+  const boxed = data.words?.length && data.words.every(w => w.bbox);
+  const rows = boxed ? rowsFromBoxes(data.words.map(w => ({ text:w.text, confidence:w.confidence,
+    x:w.bbox.x0, y:(w.bbox.y0+w.bbox.y1)/2, h:w.bbox.y1-w.bbox.y0 }))) :
+    data.lines?.length ? data.lines : normalizeText(data.text).split(/\r?\n/).map(text => ({text}));
+  const lines = rows.filter(l => l.text?.trim()).map(l => ({ ...l, text: normalizeText(l.text).trim() }));
+  const confident = l => !l.words || l.words.every(w => !language(w.text) || w.confidence >= 80);
+  const pairedLines = lines.length >= 2 && lines.length % 2 === 0 &&
+    lines.every((l,i) => language(l.text) === (i%2 ? 2 : 1) && confident(l));
+  const col = new WordCollector();
+  for (let i=0; i<lines.length; i++) {
+    const l = lines[i];
+    const combined = pairedLines && i%2===0 ? pair(l.text+' | '+lines[i+1].text) : null;
+    if (combined) { col.add([combined]); i++; continue; }
+    // OCR often mistakes a sentence-initial capital I for a vertical rule.
+    const row = boxed ? l.text.replace(/^\|\s+(?=(?:am|have|like|can|love|need|want|go|play|read|see|live|was|will|do|eat|drink|work|study|enjoy)\b)/i,'I ')
+      .replace(/\s+([.؟!?])(?=[ء-ي])(.+)$/, ' $2$1') : l.text;
+    const translated = confident(l) && pair(row);
+    if (translated) { col.add([translated]); continue; }
+    if (language(l.text)===3 && plain) {
+      col.add(extractWords(l, lang));
+      continue;
+    }
+    col.add(plain ? plain(l.text, lang, extractWords) : extractWords(l, lang));
+  }
+  return col.list;
 }

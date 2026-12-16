@@ -2,8 +2,8 @@
 let DB_NAME = 'qamoosi';   // the app's database — never renamed (tests use their own, see useDatabase)
 const VERSION = 5;
 // audio: recorded pronunciations · grammar: grammar topics · media: word pictures and grammar attachments
-// outbox: local changes waiting to be sent to the shared group
-const STORES = ['words', 'lessons', 'audio', 'grammar', 'media', 'outbox', 'quizzes'];   // quizzes: quiz results (shared with the group)
+// Keep the legacy database version. Existing outboxes remain inert.
+const STORES = ['words', 'lessons', 'audio', 'grammar', 'media', 'quizzes'];
 const BINARY = new Set(['audio', 'media']);     // never written to the localStorage fallback
 
 let dbPromise = null;

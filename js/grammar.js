@@ -1,3 +1,5 @@
+import { grammarText, normalizeText } from './quality.js';
+import { archive, camera } from './documents.js';
 // Grammar: topics with an explanation, attached files (pictures, PDF…), text taken from a file, or written by AI.
 // With an AI key: added material is organized and translated, and every rule can get more examples.
 import * as store from './store.js';
@@ -10,7 +12,7 @@ const MAX_FILE = 25 * 1024 * 1024;
 
 /** Very small formatter: ## heading, - point, **bold**, blank line = new paragraph. Text is escaped first. */
 export function formatBody(text) {
-  const lines = esc(text || '').split(/\r?\n/);
+  const lines = esc(normalizeText(text)).split(/\r?\n/);
   let html = '';
   let list = false;
   const inline = s => s.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
@@ -55,7 +57,7 @@ export function render(main) {
   main.innerHTML = `
     <div class="gram">
       <div class="gram-head">
-        <h2>القواعد</h2><span class="pill">${topics.length}</span>
+        <h2>Grammar</h2><span class="pill">${topics.length}</span>
         <span class="spacer"></span>
         <button type="button" class="btn sm" data-g-new>${icon('plus')}<span>موضوع جديد</span></button>
       </div>
@@ -169,8 +171,8 @@ async function textFromFile(file, onProgress) {
         let text = await ocr.pdfPageText(doc, p);
         if (!text) {
           engine ||= await ocr.createOcr('eng+ara');
-          text = (await engine.read(await ocr.pdfPageImage(doc, p))).text || '';
-        }
+          text = grammarText(await engine.read(await ocr.pdfPageImage(doc, p)));
+        } else text = grammarText({ text });
         out += text.replace(/[ \t]+/g, ' ').trim() + '\n\n';
       }
     } finally { engine?.stop(); doc.destroy?.(); }
@@ -178,12 +180,12 @@ async function textFromFile(file, onProgress) {
   }
   if (/^image\//.test(file.type)) {
     const data = await ocr.recognize(await ocr.prepareImage(file), 'eng+ara', onProgress);
-    return (data.text || '').trim();
+    return grammarText(data);
   }
   throw new Error('unsupported');
 }
 
-export function openEditor(id = null) {
+export function openEditor(id = null, original = null) {
   const t = id ? store.getTopic(id) : null;
   let files = (t?.files || []).map(f => ({ ...f }));
   const added = [];        // new files: { id, blob, name, type } saved on "حفظ"
@@ -199,6 +201,7 @@ export function openEditor(id = null) {
       <div class="g-tools">
         <button type="button" class="btn sm soft" data-ai-go>${icon('sparkle')}<span class="ai-go-l"></span></button>
         <button type="button" class="btn sm ghost" data-ai-undo hidden>${icon('undo')}<span>تراجع</span></button>
+        <button type="button" class="btn sm" data-camera>${icon('camera')} تصوير</button>
         <button type="button" class="btn sm" data-from-file>${icon('upload')}<span>نص من ملف</span></button>
         <button type="button" class="btn sm" data-attach>${icon('paperclip')}<span>إرفاق ملف</span></button>
         <span class="g-busy" hidden><span class="spin"></span><b class="en"></b></span>
@@ -210,7 +213,7 @@ export function openEditor(id = null) {
     </div>`;
   s.setFoot(`<button type="button" class="btn primary grow" data-save>${icon('check')}<span>حفظ</span></button>`);
   const $b = sel => s.body.querySelector(sel);
-  const busy = (on, pct = '') => { $b('.g-busy').hidden = !on; $b('.g-busy b').textContent = pct; s.body.querySelectorAll('.g-tools .btn').forEach(x => { x.disabled = on; }); };
+  const busy = (on, pct = '') => { s.foot.querySelector('[data-save]').disabled = on; $b('.g-busy').hidden = !on; $b('.g-busy b').textContent = pct; s.body.querySelectorAll('.g-tools .btn').forEach(x => { x.disabled = on; }); };
   const drawFiles = () => {
     $b('.g-att').innerHTML = files.map(f => `
       <div class="g-file"><span class="g-fic">${icon(/^image\//.test(f.type) ? 'image' : 'file')}</span>
@@ -237,7 +240,7 @@ export function openEditor(id = null) {
       const text = body ? await ai.grammarOrganize(title, body) : await ai.grammarExplain(title);
       if (s.el.open && text.trim()) {
         before = $b('.g-body-in').value;
-        $b('.g-body-in').value = text.trim();
+        $b('.g-body-in').value = normalizeText(text).trim();
         $b('[data-ai-undo]').hidden = false;
         aiLabel();
       }
@@ -248,7 +251,8 @@ export function openEditor(id = null) {
 
   s.el.addEventListener('click', async e => {
     let b;
-    if (e.target.closest('[data-attach]')) $b('.g-file-attach').click();
+    if (e.target.closest('[data-camera]')) camera(f => readFile(f));
+    else if (e.target.closest('[data-attach]')) $b('.g-file-attach').click();
     else if (e.target.closest('[data-from-file]')) $b('.g-file-text').click();
     else if ((b = e.target.closest('[data-rm]'))) {
       const fid = b.dataset.rm;
@@ -277,6 +281,7 @@ export function openEditor(id = null) {
   $b('.g-file-attach').addEventListener('change', e => {
     for (const f of e.target.files || []) {
       if (f.size > MAX_FILE) { toast('الملف كبير جداً', 'err'); continue; }
+      archive([f], 'Grammar');
       const rec = { id: uid('f'), blob: f, name: f.name, type: f.type || 'application/octet-stream' };
       added.push(rec);
       files.push({ id: rec.id, name: rec.name, type: rec.type });
@@ -287,15 +292,19 @@ export function openEditor(id = null) {
   $b('.g-file-text').addEventListener('change', async e => {
     const f = e.target.files?.[0];
     e.target.value = '';
-    if (!f) return;
+    if (f) readFile(f);
+  });
+  async function readFile(f, archived = false) {
+    if (!archived) archive([f], 'Grammar');
     busy(true);
     try {
       const text = await textFromFile(f, p => busy(true, Math.round(p * 100) + '%'));
       busy(false);
-      if (!text) { toast('لا يوجد نص', 'err'); return; }
+      if (!s.el.open) return;
+      if (!text) { toast('لم أجد نصًا واضحًا', 'err'); return; }
       appendText(text);
-      if (ai.hasKey()) await runAi();   // material read from a file is organized and translated right away
     } catch (err) { console.error(err); toast('تعذرت القراءة', 'err'); busy(false); }
-  });
+  }
+  if (original) readFile(original, true);
   if (!t) $b('.g-title-in').focus();
 }

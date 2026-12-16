@@ -1130,3 +1130,20 @@ main { padding-top: 10px; padding-bottom: 30px; }
   .tile-ic .ic { width: 32px; height: 32px; }
   .tile-l { font-size: 14px; }
 }
+
+.docs { max-width: 960px; margin: auto; }
+.docs p, .docs small { color: var(--muted); }
+.doc-list { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,320px),1fr)); gap: 14px; }
+.doc-list article { padding: 18px; background: var(--surface); border: 1px solid var(--border); border-radius: 18px; overflow-wrap: anywhere; }
+.doc-list article .ic { vertical-align: middle; }
+.doc-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.doc-actions [data-doc="delete"] { color: var(--danger); }
+.cam-err { color: white; text-align: center; padding: 16px; }
+.shutter:disabled { opacity: .45; }
+.chip[data-i] span, .row-ar, .ex-ar { direction: rtl; unicode-bidi: isolate; letter-spacing: normal; }
+.g-body-in, .g-body h4 { unicode-bidi: plaintext; letter-spacing: normal; }
+.ow-text { min-width: 0; flex: 1; }
+.ow-text .ow-in { width: 100%; }
+.ow-meaning { font-size: 16px; padding-bottom: 10px; overflow-wrap: anywhere; }
+.ocr-words:has(.ow-meaning) { grid-template-columns: 1fr; }
+.q-word, .q-opt, .q-w { overflow-wrap: anywhere; }

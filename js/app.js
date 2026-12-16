@@ -1,8 +1,9 @@
+import * as docs from './documents.js';
 import * as store from './store.js';
 import * as speech from './speech.js';
 import { $, $$, esc, normAny, normEn, normAr, isArabic, fmtDate, debounce, collator, lsGet, lsSet, markText, today, downloadBlob, cleanWord, wordsLabel } from './util.js';
 import { icon, hydrateIcons } from './icons.js';
-import { sheet, choose, promptText, toast, speakWith, pronounce, stopAll, copyText, showToCopy } from './ui.js';
+import { sheet, choose, promptText, toast, speakWith, pronounce, stopAll } from './ui.js';
 import * as audio from './audio.js';
 import { Composer } from './composer.js';
 import { findSentence, findExamples, highlight } from './sentence.js';
@@ -11,7 +12,6 @@ import * as ai from './ai.js';
 import * as images from './images.js';
 import * as grammar from './grammar.js';
 import * as quiz from './quiz.js';
-import * as sync from './sync.js';
 import { mode as dbMode } from './db.js';
 
 const NONE = '__none';
@@ -38,17 +38,22 @@ async function boot() {
   bind();
   render();
   store.onChange(() => render());
-  sync.onStatus(showSyncDot);
-  showSyncDot(sync.getStatus());
-  sync.start();               // shared dictionary with the group, when this device belongs to one
-  // known wrong meanings saved by an older version (after sync.start so the repairs reach the group)
+  // Disconnect old profiles without touching their local dictionary or cloud records.
+  try {
+    for (const key of ['q:group', 'qamoosi-auth', 'q:lastSync']) localStorage.removeItem(key);
+  } catch { /* storage unavailable */ }
   import('./fixes.js').then(m => m.repairKnownMeanings())
     .then(n => { if (n) toast(`تم تصحيح ${wordsLabel(n)}`, 'ok', 3800); })
     .catch(e => console.warn(e));
   watchHeader();
   refreshAiButton();
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-    navigator.serviceWorker.register('sw.js').catch(() => {});
+    const status = $('#offlineState');
+    status.textContent = 'جارٍ تجهيز التشغيل بدون نت…';
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
+      .then(() => navigator.serviceWorker.ready)
+      .then(() => { status.textContent = 'جاهز بدون نت · 1.4.0'; })
+      .catch(() => { status.textContent = 'تعذر تجهيز التشغيل بدون نت'; });
   }
 }
 
@@ -66,13 +71,12 @@ function bind() {
   window.addEventListener('q:need-ai', () => openAi());   // a screen needs an AI key (e.g. grammar)
   $('#btnCam').addEventListener('click', openCamera);
   $('#btnImg').addEventListener('click', () => $('#fileImg').click());
-  for (const id of ['#fileImg', '#fileCam']) {
-    $(id).addEventListener('change', e => {
-      const files = [...(e.target.files || [])];
-      e.target.value = '';
-      if (files.length) startImport(files);
-    });
-  }
+  window.addEventListener('q:documents', () => { if (ui.view === 'documents' && !ui.query) render(); });
+  $('#fileImg').addEventListener('change', e => {
+    const files = [...(e.target.files || [])];
+    e.target.value = '';
+    if (files.length) startImport(files);
+  });
   $('#fileBackup').addEventListener('change', e => {
     const f = e.target.files?.[0];
     e.target.value = '';
@@ -127,7 +131,7 @@ function bind() {
 }
 
 /* ================= state helpers ================= */
-const VIEWS = ['home', 'az', 'lessons', 'grammar', 'quiz'];
+const VIEWS = ['home', 'az', 'lessons', 'grammar', 'documents', 'quiz'];
 function setView(v) {
   ui.view = VIEWS.includes(v) ? v : 'az';
   lsSet('q:view', ui.view);
@@ -185,11 +189,11 @@ function render() {
   $('#azbar').hidden = true;   // the A–Z strip belongs to the alphabetical view only (renderAZ shows it)
   if (ui.query) renderSearch();
   else if (ui.view === 'lessons') renderLessons();
+  else if (ui.view === 'documents') { ui.list = []; docs.render(main, f => startImport([f], { archived: true }), f => grammar.openEditor(null, f)); }
   else if (ui.view === 'grammar') { ui.list = []; grammar.render(main); }
   else if (ui.view === 'quiz') { ui.list = []; quiz.renderHome(main, quizContext()); }
   else if (ui.view === 'home') { ui.list = []; renderHome(); }
   else renderAZ();
-  updateMe();
   updateSelBar();
 }
 
@@ -202,7 +206,7 @@ function rowHtml(w, { lesson = false, hl = '' } = {}) {
     <label class="ck"><input type="checkbox"${sel ? ' checked' : ''} aria-label="تحديد ${esc(w.en)}"><span class="ck-box">${icon('check')}</span></label>
     <button type="button" class="row-main" data-open>
       <span class="row-en en" dir="ltr">${markText(w.en, enHl)}</span>
-      <span class="row-ar">${markText(w.ar.join('، '), arHl)}</span>
+      <span class="row-ar">${markText(w.ar.join('، ') || 'أضف المعنى لاحقًا', arHl)}</span>
     </button>
     ${ln ? `<span class="tag" title="${esc(ln)}">${esc(ln)}</span>` : ''}
     <div class="row-say">
@@ -1037,7 +1041,6 @@ function closeSide() { $('#side').classList.remove('open'); $('#sideShade').hidd
 async function runMenu(m) {
   if (m === 'voice') openVoice();
   else if (m === 'ai') openAi();
-  else if (m === 'sync') openSync();
   else if (m === 'bulk') openBulk();
   else if (m === 'audio') downloadAudioFlow();
   else if (m === 'lesson') newLessonFlow();
@@ -1059,22 +1062,13 @@ async function runMenu(m) {
   }
 }
 
-/** Name and sync state in the sidebar's profile block. */
-function updateMe() {
-  const name = sync.myName();
-  $('#meName').textContent = name || 'حسابي';
-  $('#meAv').innerHTML = name ? `<b>${esc([...name][0])}</b>` : icon('users');
-  const g = sync.group();
-  $('#meSync').textContent = g ? (g.watch ? 'متابعة صامتة' : g.code) : 'بدون مزامنة';
-}
-
 // one color per section, like the user's other apps
 const HOME_SECTIONS = [
-  { title: 'إضافة الكلمات', color: 'blue', tiles: [['add', 'plus', 'إضافة كلمة'], ['bulk', 'list', 'مجموعة كلمات'], ['cam', 'camera', 'تصوير'], ['img', 'image', 'صورة / PDF']] },
-  { title: 'المذاكرة', color: 'green', tiles: [['v:az', 'book', 'أبجدي'], ['v:lessons', 'folder', 'الدروس'], ['v:grammar', 'scroll', 'القواعد'], ['m:lesson', 'folder-plus', 'درس جديد']] },
+  { title: 'إضافة الكلمات', color: 'blue', tiles: [['add', 'plus', 'إضافة كلمة'], ['bulk', 'list', 'مجموعة كلمات'], ['cam', 'camera', 'تصوير'], ['img', 'image', 'صور وملفات']] },
+  { title: 'المذاكرة', color: 'green', tiles: [['v:az', 'book', 'أبجدي'], ['v:lessons', 'folder', 'الدروس'], ['v:grammar', 'scroll', 'Grammar'], ['m:lesson', 'folder-plus', 'درس جديد']] },
   { title: 'الاختبارات', color: 'teal', tiles: [['v:quiz', 'quiz', 'اختبار'], ['m:ai', 'sparkle', 'المساعد الذكي']] },
   { title: 'النطق', color: 'gold', tiles: [['m:voice', 'voice', 'النطق'], ['voices', 'users', 'اختيار الأصوات'], ['m:audio', 'mic', 'تنزيل النطق']] },
-  { title: 'البيانات', color: 'purple', tiles: [['m:sync', 'cloud', 'المزامنة'], ['m:pdf', 'file', 'تصدير PDF'], ['m:backup', 'download', 'نسخة احتياطية'], ['m:restore', 'upload', 'استعادة نسخة']] },
+  { title: 'البيانات', color: 'purple', tiles: [['v:documents', 'file', 'مستندات'], ['m:pdf', 'file', 'تصدير PDF'], ['m:backup', 'download', 'نسخة احتياطية'], ['m:restore', 'upload', 'استعادة نسخة']] },
 ];
 
 function homeAction(a) {
@@ -1111,7 +1105,7 @@ function renderHome() {
         <div class="stat-cards">
           ${stat('st-teal', 'book', 'الكلمات', s.words.length, todayWords ? `اليوم <b class="en">+${todayWords}</b>` : '&nbsp;')}
           ${stat('st-purple', 'folder', 'الدروس', s.lessons.length, lastLesson ? esc(lastLesson.name) : '&nbsp;')}
-          ${stat('st-coral', 'scroll', 'القواعد', s.grammar.length, '&nbsp;')}
+          ${stat('st-coral', 'scroll', 'Grammar', s.grammar.length, '&nbsp;')}
           ${stat('st-blue', 'trophy', 'الاختبارات', qs.length, qs.length ? `المتوسط <b class="en">${avg}%</b>` : '&nbsp;')}
         </div>
       </section>
@@ -1154,49 +1148,7 @@ async function restoreBackup(file) {
 }
 
 /* ================= camera ================= */
-function openCamera() {
-  const touch = matchMedia('(pointer: coarse)').matches;
-  if (touch || !navigator.mediaDevices?.getUserMedia) { $('#fileCam').click(); return; }
-  let stream = null;
-  let facing = 'environment';
-  const stop = () => { stream?.getTracks().forEach(t => t.stop()); stream = null; };
-  const s = sheet({ title: 'تصوير', cls: 'cam-sheet', onClose: stop });
-  s.body.innerHTML = `<div class="cam"><video playsinline autoplay muted></video><div class="cam-err" hidden>${icon('camera', 'empty-ic')}</div></div>`;
-  s.setFoot(`<button type="button" class="icon-btn lg" data-flip aria-label="تبديل الكاميرا" title="تبديل الكاميرا">${icon('flip')}</button>
-    <button type="button" class="shutter" data-shot aria-label="تصوير" title="تصوير"></button>
-    <button type="button" class="icon-btn lg" data-file aria-label="تحميل صورة" title="تحميل صورة">${icon('image')}</button>`);
-  const video = $('video', s.body);
-  const err = $('.cam-err', s.body);
-  const start = async () => {
-    stop();
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: facing, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
-      if (!s.el.open) { stop(); return; }
-      video.srcObject = stream;
-      err.hidden = true;
-      await video.play().catch(() => {});
-    } catch (e) {
-      console.warn(e);
-      err.hidden = false;
-      toast('الكاميرا غير متاحة', 'err');
-    }
-  };
-  s.foot.addEventListener('click', async e => {
-    if (e.target.closest('[data-flip]')) { facing = facing === 'environment' ? 'user' : 'environment'; start(); }
-    else if (e.target.closest('[data-file]')) { s.close(); $('#fileImg').click(); }
-    else if (e.target.closest('[data-shot]')) {
-      if (!video.videoWidth) return;
-      const c = document.createElement('canvas');
-      c.width = video.videoWidth;
-      c.height = video.videoHeight;
-      c.getContext('2d').drawImage(video, 0, 0);
-      const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.92));
-      s.close();
-      if (blob) startImport([new File([blob], 'camera.jpg', { type: 'image/jpeg' })]);
-    }
-  });
-  start();
-}
+function openCamera() { docs.camera(file => startImport([file])); }
 
 /* ================= import from images / PDF ================= */
 const BATCH = 20;
@@ -1218,7 +1170,7 @@ function entriesFromText(text, lang, extractWords) {
 
 function openBulk() {
   const s = sheet({ title: 'إضافة مجموعة كلمات', cls: 'bulk-sheet' });
-  s.body.innerHTML = `<textarea class="input bulk-in" dir="auto" rows="10" spellcheck="false" placeholder="apple&#10;book, pencil&#10;take off"></textarea>`;
+  s.body.innerHTML = `<textarea class="input bulk-in" dir="auto" rows="10" spellcheck="false" placeholder="apple = تفاحة&#10;I love my school. = أحب مدرستي.&#10;book, pencil"></textarea>`;
   const ta = $('textarea', s.body);
   const count = () => String(ta.value).split(/[\n\r,،;؛\t]+/).map(cleanWord).filter(x => /[A-Za-zء-ي]/.test(x)).length;
   const sync = () => {
@@ -1237,169 +1189,6 @@ function openBulk() {
     if (b.dataset.go === 'ai') aiSmartAdd(text); else startImport([], { text });
   });
   ta.focus();
-}
-
-/* ================= sync with a group of devices ================= */
-function showSyncDot(st) {
-  updateMe();
-  const b = $('#btnMenu');
-  const inGroup = !!sync.group();
-  b.classList.toggle('has-dot', inGroup);
-  b.dataset.sync = !inGroup ? '' : st.state === 'error' ? 'err' : st.state === 'offline' ? 'off' : st.state === 'syncing' || st.pending ? 'busy' : 'ok';
-}
-
-const syncText = st => {
-  const t = st.state === 'syncing' ? 'جارٍ المزامنة…'
-    : st.state === 'offline' ? 'غير متصل'
-      : st.state === 'error' ? 'تعذرت المزامنة'
-        : st.last ? `آخر مزامنة ${new Date(st.last).toLocaleTimeString('ar-EG-u-nu-latn', { hour: 'numeric', minute: '2-digit' })}` : '—';
-  return st.pending ? `${t} · في الانتظار ${st.pending}` : t;
-};
-
-function openSync() {
-  let unsub = null;
-  const s = sheet({ title: 'المزامنة', cls: 'sync-sheet', onClose: () => unsub?.() });
-  const busy = on => s.el.querySelectorAll('.btn').forEach(b => { b.disabled = on; });
-  const draw = () => {
-    if (!sync.isConfigured()) {
-      s.body.innerHTML = `<div class="empty">${icon('cloud', 'empty-ic')}<p>غير مُعدّة</p></div>`;
-      s.setFoot('');
-      return;
-    }
-    const g = sync.group();
-    if (!g) {
-      s.setTitle('المزامنة');
-      s.body.innerHTML = `
-        <div class="sync-choice">
-          <label class="field sync-me"><span>اسمك</span><input class="input" type="text" dir="auto" maxlength="40" data-me value="${esc(sync.myName())}" placeholder="${esc('مثلاً: منى')}"></label>
-          <section class="q-card"><h3 class="sec-t">مجموعة جديدة</h3>
-            <input class="input" type="text" dir="auto" data-gname value="H&amp;M" aria-label="اسم المجموعة">
-            <button type="button" class="btn primary block" data-create>${icon('plus')}<span>إنشاء مجموعة</span></button></section>
-          <section class="q-card"><h3 class="sec-t">الانضمام بكود</h3>
-            <input class="input en code-in" type="text" dir="ltr" maxlength="6" placeholder="ABC234" autocapitalize="characters" autocomplete="off" spellcheck="false" data-code aria-label="الكود">
-            <button type="button" class="btn block" data-join>${icon('users')}<span>انضمام</span></button></section>
-        </div>`;
-      s.setFoot('');
-      return;
-    }
-    s.setTitle(g.name);
-    // a silent follower's device: only receives, so its name is never shown anywhere
-    s.body.innerHTML = `
-      <div class="sync-group">
-        ${g.watch ? `<span class="sync-watch">${icon('eye')}<span>متابعة صامتة</span></span>` : ''}
-        <span class="lbl">كود المجموعة</span>
-        <button type="button" class="sync-code en" data-copy title="نسخ" dir="ltr"><span>${esc(g.code)}</span>${icon('copy')}</button>
-        <div class="sync-stats">
-          <div>${icon('users')}<b class="en" data-members>…</b></div>
-          <div>${icon('cloud')}<span data-st>${esc(syncText(sync.getStatus()))}</span></div>
-          <div data-files${sync.getStatus().files.pending ? '' : ' hidden'}>${icon('paperclip')}<b class="en" data-files-n>${sync.getStatus().files.pending}</b>
-            <button type="button" class="btn sm ghost" data-retry-files${sync.getStatus().files.failed ? '' : ' hidden'}>${icon('refresh')}<span>إعادة المحاولة</span></button></div>
-        </div>
-        ${g.watch ? '' : `<label class="field sync-me"><span>اسمك</span><input class="input" type="text" dir="auto" maxlength="40" data-me value="${esc(sync.myName())}" placeholder="${esc('مثلاً: منى')}"></label>`}
-      </div>`;
-    s.setFoot(`<button type="button" class="btn" data-leave>${icon('x')}<span>مغادرة</span></button>
-      <button type="button" class="btn primary grow" data-now>${icon('refresh')}<span>مزامنة الآن</span></button>`);
-    sync.memberCount().then(n => { const el = s.body.querySelector('[data-members]'); if (el) el.textContent = n || '—'; });
-  };
-  unsub = sync.onStatus(st => {
-    const el = s.body.querySelector('[data-st]');
-    if (el) el.textContent = syncText(st);
-    // grammar attachments still waiting (or failing) to upload / download
-    const f = s.body.querySelector('[data-files]');
-    if (f) {
-      f.hidden = !st.files.pending;
-      f.querySelector('[data-files-n]').textContent = st.files.pending;
-      f.querySelector('[data-retry-files]').hidden = !st.files.failed;
-    }
-  });
-
-  // create / join; watch = silent follower
-  // what is already on this device is shared only if the user says so (1.2: no longer automatic)
-  const askShare = async watch => {
-    if (watch) return false;
-    const n = sync.localCounts();
-    const parts = [n.words && wordsLabel(n.words), n.lessons && `${n.lessons} درس`, n.grammar && `${n.grammar} قاعدة`, n.quizzes && `${n.quizzes} نتيجة`].filter(Boolean);
-    if (!parts.length) return false;
-    const r = await choose({
-      title: 'مشاركة محتوى الجهاز؟',
-      info: parts.join(' · '),
-      buttons: [
-        { label: 'مشاركة', value: 'yes', icon: 'users', cls: 'primary' },
-        { label: 'بدون مشاركة', value: 'no', icon: 'x' },
-        { label: 'إلغاء', value: null, cls: 'ghost' },
-      ],
-    });
-    return r === null ? null : r === 'yes';
-  };
-  // create / join; watch = silent follower
-  const enter = async (b, watch) => {
-    if (b.matches('[data-create]')) {
-      if (navigator.onLine === false) { toast('غير متصل', 'err'); return; }
-      const share = await askShare(watch);
-      if (share === null) return;
-      busy(true);
-      try { await sync.createGroup(s.body.querySelector('[data-gname]').value, { watch, share }); toast(watch ? 'متابعة صامتة' : 'تم إنشاء المجموعة', 'ok'); draw(); }
-      catch (err) { console.warn(err); toast('تعذر الإنشاء', 'err'); }
-      busy(false);
-    } else {
-      const code = s.body.querySelector('[data-code]').value.trim();
-      if (code.length < 6) { s.body.querySelector('[data-code]').focus(); return; }
-      if (navigator.onLine === false) { toast('غير متصل', 'err'); return; }
-      const share = await askShare(watch);
-      if (share === null) return;
-      busy(true);
-      try { await sync.joinGroup(code, { watch, share }); toast(watch ? 'متابعة صامتة' : 'تم الانضمام', 'ok'); draw(); }
-      catch (err) { console.warn(err); toast(/not found|P0002/.test(err.message + err.code) ? 'الكود غير صحيح' : 'تعذر الانضمام', 'err'); }
-      busy(false);
-    }
-  };
-  // press and hold «إنشاء مجموعة» or «انضمام» (about a second) = silent follower; nothing on the screen points to it
-  const ENTER = '[data-create],[data-join]';
-  let holdTimer = null;
-  let held = null;
-  const stopHold = () => { clearTimeout(holdTimer); holdTimer = null; s.el.querySelector('.holding')?.classList.remove('holding'); };
-  s.el.addEventListener('pointerdown', e => {
-    const b = e.target.closest(ENTER);
-    if (!b || b.disabled || (e.button !== undefined && e.button > 0)) return;
-    stopHold();
-    held = null;
-    b.classList.add('holding');
-    holdTimer = setTimeout(() => { stopHold(); held = b; navigator.vibrate?.(40); enter(b, true); }, 1100);
-  });
-  for (const ev of ['pointerup', 'pointercancel']) s.el.addEventListener(ev, stopHold);
-  s.el.addEventListener('pointerout', e => { const b = e.target.closest(ENTER); if (b && !b.contains(e.relatedTarget)) stopHold(); });
-  s.el.addEventListener('contextmenu', e => { if (e.target.closest(ENTER)) e.preventDefault(); });
-
-  s.el.addEventListener('click', async e => {
-    const t = e.target;
-    const b = t.closest(ENTER);
-    if (b) {
-      if (held === b) { held = null; return; }   // the click that ends a long press
-      enter(b, false);
-    } else if (t.closest('[data-copy]')) {
-      const code = sync.group()?.code || '';
-      if (await copyText(code, s.el)) toast('تم النسخ', 'ok');
-      else showToCopy('كود المجموعة', code);    // copying is blocked here: show it selected, to copy by hand
-    } else if (t.closest('[data-now]')) {
-      sync.syncNow();
-    } else if (t.closest('[data-leave]')) {
-      const r = await choose({ title: 'مغادرة المجموعة؟', buttons: [{ label: 'مغادرة', value: 'ok', icon: 'x', cls: 'danger' }, { label: 'إلغاء', value: null, cls: 'ghost' }] });
-      if (r !== 'ok') return;
-      busy(true);
-      try { await sync.leaveGroup(); toast('تمت المغادرة', 'ok'); }
-      catch (err) { console.warn(err); toast(err.kind === 'offline' || navigator.onLine === false ? 'غير متصل' : 'تعذرت المغادرة', 'err'); }
-      busy(false);
-      showSyncDot(sync.getStatus());
-      draw();
-    } else if (t.closest('[data-retry-files]')) {
-      sync.retryFiles();
-    }
-  });
-  s.el.addEventListener('input', e => {
-    if (e.target.matches('[data-code]')) e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
-    else if (e.target.matches('[data-me]')) { sync.setMyName(e.target.value); updateMe(); }   // shown on this device's quiz results
-  });
-  draw();
 }
 
 /* ================= AI (Gemini / ChatGPT / Claude) ================= */
@@ -1585,14 +1374,15 @@ function refreshAiButton() {
   b.title = p ? `المساعد الذكي · ${ai.providerName(p)}` : 'المساعد الذكي';
 }
 
-function startImport(files, { text = '', items: preset = null, lessonId: presetLesson = '' } = {}) {
+function startImport(files, { archived = false, text = '', items: preset = null, lessonId: presetLesson = '' } = {}) {
+  if (!archived && files.length) docs.archive(files, 'كلمات');
   const fromItems = Array.isArray(preset) && preset.length > 0;   // entries prepared by AI
   const fromText = fromItems || !!cleanWord(text);
   const startCount = store.state.words.length;
   let lang = fromText
     ? ((text.match(/[ء-ي]/g) || []).length > (text.match(/[A-Za-z]/g) || []).length ? 'ara' : 'eng')
     : (lsGet('q:ocrLang', 'eng') === 'ara' ? 'ara' : 'eng');
-  const firstImage = files.find(f => !isPdfFile(f));
+  const firstImage = files.find(f => /^image\//.test(f.type));
   const thumbUrl = firstImage ? URL.createObjectURL(firstImage) : '';
   const thumbHtml = cls => (thumbUrl ? `<img class="${cls}" src="${thumbUrl}" alt="">` : `<span class="${cls} pdf-thumb">${icon(fromText ? 'list' : 'file')}</span>`);
   const single = files.length === 1 && isPdfFile(files[0]) ? files[0] : null;
@@ -1643,10 +1433,10 @@ function startImport(files, { text = '', items: preset = null, lessonId: presetL
       pickStep();
       return;
     }
-    const { extractWords } = await import('./ocr.js');
-    items = entriesFromText(text, lang, extractWords).map(it => {
-      const exists = existsWord(it.word);
-      return { ...it, exists, on: !exists, removed: false };
+    const { importEntries } = await import('./ocr.js');
+    items = importEntries({ text }, lang, entriesFromText).map(it => {
+      const exists = it.ar ? !!store.findByEn(it.word) : existsWord(it.word);
+      return { ...it, exists, on: !!it.ar || !exists, removed: false };
     });
     pickStep();
   }
@@ -1735,18 +1525,20 @@ function startImport(files, { text = '', items: preset = null, lessonId: presetL
         const setBar = frac => { bar.style.width = Math.max(2, Math.round(((unitStart + frac) / units.length) * 100)) + '%'; };
         label.textContent = u.doc ? `${u.page} / ${u.last}` : `${++imageNo} / ${images}`;
         try {
-          if (u.doc) {
+          if (u.file && /\.(txt|csv|tsv)$/i.test(u.file.name)) {
+            col.add(mod.importEntries({ text: await u.file.text() }, lang, entriesFromText));
+          } else if (u.doc) {
             const text = await mod.pdfPageText(u.doc, u.page);
-            if (text) col.add(mod.extractWords({ text }, lang));
+            if (text) col.add(mod.importEntries({ text }, lang));
             else {
               const img = await mod.pdfPageImage(u.doc, u.page);
               ocr ||= await mod.createOcr(lang);
-              col.add(mod.extractWords(await ocr.read(img, setBar), lang));
+              col.add(mod.importEntries(await ocr.read(img, setBar), lang));
             }
           } else {
             const img = await mod.prepareImage(u.file);
             ocr ||= await mod.createOcr(lang);
-            col.add(mod.extractWords(await ocr.read(img, setBar), lang));
+            col.add(mod.importEntries(await ocr.read(img, setBar), lang));
           }
         } catch (e) {
           console.warn(e);
@@ -1759,8 +1551,8 @@ function startImport(files, { text = '', items: preset = null, lessonId: presetL
       }
       if (id !== runId || !s.el.open) return;
       items = col.list.map(it => {
-        const exists = existsWord(it.word);
-        return { ...it, exists, on: !it.stop && !exists, removed: false };
+        const exists = it.ar ? !!store.findByEn(it.word) : existsWord(it.word);
+        return { ...it, exists, on: !!it.ar || (!it.stop && !exists), removed: false };
       });
       if (!items.length && failed) throw new Error('nothing read');
       pickStep();
@@ -1778,7 +1570,7 @@ function startImport(files, { text = '', items: preset = null, lessonId: presetL
   /* ---- step 2: choose words (untick or remove what is not needed) ---- */
   function pickStep() {
     step = 'pick';
-    s.setTitle('الكلمات');
+    s.setTitle(items.some(i => i.ar?.length) ? 'مراجعة الكلمات والجمل المترجمة' : 'الكلمات');
     const live = items.filter(i => !i.removed);
     s.body.innerHTML = `
       <div class="ocr-tools">
@@ -1794,7 +1586,8 @@ function startImport(files, { text = '', items: preset = null, lessonId: presetL
         ? `<div class="ocr-words">${items.map((it, i) => (it.removed ? '' : `
           <div class="ow${it.on ? ' on' : ''}" data-i="${i}">
             <label class="ck"><input type="checkbox" ${it.on ? 'checked' : ''} aria-label="${esc(it.word)}"><span class="ck-box">${icon('check')}</span></label>
-            <input class="ow-in${lang === 'eng' ? ' en' : ''}" type="text" value="${esc(it.word)}" dir="auto" spellcheck="false" autocapitalize="off" autocomplete="off">
+            <div class="ow-text"><input class="ow-in${lang === 'eng' ? ' en' : ''}" type="text" value="${esc(it.word)}" dir="auto" spellcheck="false" autocapitalize="off" autocomplete="off">
+            ${it.ar?.length ? `<div dir="rtl" class="ow-meaning">${esc(it.ar.join('، '))}</div>` : ''}</div>
             ${it.exists ? `<span class="flag ok mini" title="موجودة">${icon('check')}</span>` : ''}
             <button type="button" class="ow-x" data-drop aria-label="حذف" title="حذف">${icon('x')}</button>
           </div>`)).join('')}</div>`
@@ -1887,8 +1680,10 @@ function startImport(files, { text = '', items: preset = null, lessonId: presetL
     b.querySelector('.cnt').textContent = n || '';
   }
 
+  let savingBatch = false;
   async function saveBatch() {
     const ready = composers.filter(c => c.isValid());
+    let failed = 0;
     for (const c of ready) {
       try {
         const saved = await store.saveWord(c.getValue());
@@ -1897,8 +1692,9 @@ function startImport(files, { text = '', items: preset = null, lessonId: presetL
         if (c.item) { c.item.on = false; c.item.exists = true; }
         c.destroy();
         c.el.remove();
-      } catch (e) { console.error(e); }
+      } catch (e) { failed++; console.error(e); }
     }
+    if (failed) toast('تعذر حفظ بعض الكلمات. راجع مساحة الجهاز وأعد المحاولة.', 'err');
     composers = composers.filter(c => c.el.isConnected);
     lsSet('q:lastLesson', $('.all-lesson', s.body)?.value || '');
     if (!composers.length) { pos += BATCH; renderBatch($('.all-lesson', s.body)?.value || ''); return; }
@@ -1908,6 +1704,7 @@ function startImport(files, { text = '', items: preset = null, lessonId: presetL
 
   /* ---- events ---- */
   s.el.addEventListener('click', async e => {
+    if (savingBatch) return;
     const t = e.target;
     let b;
     if (t.closest('[data-start]')) { readRange(); runStep(); }
@@ -1940,7 +1737,10 @@ function startImport(files, { text = '', items: preset = null, lessonId: presetL
     else if (t.closest('[data-next]')) composeStep();
     else if (t.closest('[data-back]')) { composers.forEach(c => c.destroy()); composers = []; pickStep(); }
     else if (t.closest('[data-skip]')) { pos += BATCH; renderBatch($('.all-lesson', s.body)?.value || ''); }
-    else if (t.closest('[data-save-all]')) saveBatch();
+    else if (t.closest('[data-save-all]') && !savingBatch) {
+      savingBatch = true;
+      try { await saveBatch(); } finally { savingBatch = false; }
+    }
     else if (t.closest('[data-new-all]')) {
       const name = await promptText({ title: 'درس جديد', value: store.nextLessonName(), placeholder: 'رقم أو اسم الدرس' });
       if (!name) return;
