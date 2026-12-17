@@ -1,3 +1,4 @@
+import { readOriented, markEdges, clearEntry } from './scan.js';
 import { tokens, damaged, normalizeText } from './quality.js';
 // Reading words from images and PDF files. Everything runs locally (works offline).
 import { loadScript } from './util.js';
@@ -129,11 +130,14 @@ export async function createOcr(_lang = 'eng') {
     logger: m => { if (m.status === 'recognizing text' && typeof m.progress === 'number') report(m.progress); },
   });
   return {
-    async read(source, onProgress = () => {}) {
-      report = onProgress;
-      const { data } = await worker.recognize(source);
-      report = () => {};
-      return data;
+    async read(source, onProgress = () => {}, cancelled) {
+      try {
+        const data = await readOriented(source, async (canvas, progress) => {
+          report = progress;
+          return (await worker.recognize(canvas)).data;
+        }, onProgress, cancelled);
+        return markEdges(data, source.width, source.height);
+      } finally { report = () => {}; }
     },
     stop: () => worker.terminate(),
   };
@@ -217,6 +221,7 @@ export function extractWords(data, lang = 'eng') {
   const out = [];
   for (const { t, c } of source) {
     if (c < 80) continue;
+    if (!/\s/.test(t.trim()) && /[a-zء-ي][-‐‑]$|^[-‐‑][a-zء-ي]/i.test(t.trim())) continue;
     for (let w of tokens(t, ar)) {
       if (!ar) {
         if (w.length < 2) continue;
@@ -294,7 +299,7 @@ function pair(line) {
 }
 
 export function importEntries(data, lang = 'eng', plain = null) {
-  if (data.words?.length && !data.words.every(w => w.bbox) && !data.lines?.length) return extractWords(data,lang);
+  if (data.words?.length && !data.words.every(w => w.bbox) && !data.lines?.length) return extractWords(data,lang).filter(clearEntry);
   const boxed = data.words?.length && data.words.every(w => w.bbox);
   const rows = boxed ? rowsFromBoxes(data.words.map(w => ({ text:w.text, confidence:w.confidence,
     x:w.bbox.x0, y:(w.bbox.y0+w.bbox.y1)/2, h:w.bbox.y1-w.bbox.y0 }))) :
@@ -307,17 +312,17 @@ export function importEntries(data, lang = 'eng', plain = null) {
   for (let i=0; i<lines.length; i++) {
     const l = lines[i];
     const combined = pairedLines && i%2===0 ? pair(l.text+' | '+lines[i+1].text) : null;
-    if (combined) { col.add([combined]); i++; continue; }
+    if (combined && (plain || clearEntry(combined))) { col.add([combined]); i++; continue; }
     // OCR often mistakes a sentence-initial capital I for a vertical rule.
     const row = boxed ? l.text.replace(/^\|\s+(?=(?:am|have|like|can|love|need|want|go|play|read|see|live|was|will|do|eat|drink|work|study|enjoy)\b)/i,'I ')
       .replace(/\s+([.؟!?])(?=[ء-ي])(.+)$/, ' $2$1') : l.text;
     const translated = confident(l) && pair(row);
-    if (translated) { col.add([translated]); continue; }
+    if (translated && (plain || clearEntry(translated))) { col.add([translated]); continue; }
     if (language(l.text)===3 && plain) {
       col.add(extractWords(l, lang));
       continue;
     }
     col.add(plain ? plain(l.text, lang, extractWords) : extractWords(l, lang));
   }
-  return col.list;
+  return plain ? col.list : col.list.filter(clearEntry);
 }

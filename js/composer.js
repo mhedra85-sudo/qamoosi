@@ -23,7 +23,7 @@ export class Composer {
     el.className = 'cmp' + (compact ? ' compact' : '');
     el.innerHTML = `
       <div class="cmp-top">
-        <input class="cmp-input" type="text" dir="auto" placeholder="English · عربي" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
+        <textarea class="cmp-input" rows="1" aria-label="الكلمة أو الجملة" dir="auto" placeholder="English · عربي" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"></textarea>
         <button type="button" class="say-sq" data-say="us" aria-label="American" title="American">${icon('volume')}<small>US</small></button>
         <button type="button" class="say-sq" data-say="uk" aria-label="British" title="British">${icon('volume')}<small>UK</small></button>
         ${onRemove ? `<button type="button" class="icon-btn" data-remove aria-label="إزالة" title="إزالة">${icon('x')}</button>` : ''}
@@ -133,6 +133,7 @@ export class Composer {
   reset() {
     this.req++;
     this.input.value = '';
+    fitText(this.input);
     this.items = [];
     this.groups = [];
     this.cands = null;
@@ -217,6 +218,7 @@ export class Composer {
     const origin = this.cands?.origin;
     this.cands = null;
     this.input.value = text;
+    fitText(this.input);
     if (origin) this.add(origin, 'custom', true);
     this.run();
   }
@@ -309,4 +311,10 @@ export class Composer {
         }).join('')}</div>
       </div>`).join('');
   }
+}
+
+export function fitText(el) {
+  if (!el.isConnected) return;
+  el.style.height = 'auto';
+  el.style.height = (el.scrollHeight + el.offsetHeight - el.clientHeight) + 'px';
 }

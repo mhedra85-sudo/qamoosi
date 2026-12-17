@@ -1,4 +1,4 @@
-import { esc, uid, fmtDate, downloadBlob } from './util.js';
+import { lsGet, lsSet, esc, uid, fmtDate, downloadBlob } from './util.js';
 import { sheet, choose, toast } from './ui.js';
 import { icon } from './icons.js';
 
@@ -81,10 +81,39 @@ export async function render(main, words, grammar) {
   }
 }
 
+const permissionHelp = `<p>لو مش لاقي إذن الكاميرا باسم القاموس، راجع إذن المتصفح اللي فتحت منه الرابط.</p>
+<p><b>أندرويد</b> افتح Chrome ← الإعدادات ← إعدادات المواقع ← الكاميرا. اسمح لموقع القاموس، وتأكد إن إذن الكاميرا متاح للمتصفح في إعدادات الهاتف.</p>
+<p><b>آيفون</b> افتح رابط القاموس في Safari وراجع إذن الكاميرا في إعدادات الموقع.</p>
+<p>لو فتحت الرابط داخل تطبيق مراسلة، جرّب فتحه في المتصفح مباشرة. تقدر كمان تصوّر بكاميرا الهاتف وتختار الصورة هنا.</p>`;
+
+export function cameraSettings() {
+  const s = sheet({ title: 'إعدادات الكاميرا', cls: 'small' });
+  const mode = lsGet('q:cameraMode', 'auto');
+  s.body.innerHTML = `<label class="field"><span>عند الضغط على تصوير</span>
+    <select class="select" data-mode><option value="auto">اختيار طريقة التصوير على الموبايل</option>
+    <option value="device">كاميرا الجهاز مباشرة</option><option value="live">معاينة داخل القاموس</option></select></label>
+    <p data-permission></p>${permissionHelp}`;
+  const select = s.body.querySelector('select');
+  select.value = mode;
+  s.setFoot('<button class="btn primary grow">حفظ</button>');
+  s.foot.querySelector('button').onclick = () => { lsSet('q:cameraMode', select.value); s.close(); };
+  const info = s.body.querySelector('[data-permission]');
+  info.textContent = navigator.mediaDevices?.getUserMedia ? 'المتصفح هو اللي بيطلب الإذن عند بدء المعاينة.' : 'المعاينة غير متاحة هنا. اختر كاميرا الجهاز.';
+  navigator.permissions?.query?.({ name: 'camera' }).then(p => {
+    info.textContent = 'إذن المعاينة في المتصفح — ' + ({granted:'مسموح',denied:'محظور',prompt:'يُطلب عند الاستخدام'}[p.state] || p.state);
+  }).catch(() => {});
+}
+
+
+
 export function camera(receive) {
+  const mode = lsGet('q:cameraMode', 'auto');
+  const mobile = matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
+  let timeout;
   let stream, generation = 0;
   let facing = 'environment';
   const stop = () => {
+    clearTimeout(timeout);
     generation++;
     stream?.getTracks().forEach(t => t.stop());
     stream = null;
@@ -93,13 +122,23 @@ export function camera(receive) {
   s.el.addEventListener('cancel', stop);
   s.el.addEventListener('click', e => { if (e.target.closest('[data-close]')) stop(); });
   s.body.innerHTML = `<div class="cam"><video playsinline autoplay muted></video><div class="cam-err">جارٍ فتح الكاميرا…</div></div>
-    <div class="doc-actions"><button class="btn sm" data-native>كاميرا الجهاز</button>
-    <button class="btn sm" data-gallery>اختيار صورة</button></div>
-    <input type="file" accept="image/*" capture="environment" hidden>
-    <input type="file" accept="image/*" hidden>`;
+    <div class="doc-actions cam-options">
+      <label class="btn primary">كاميرا الجهاز<input type="file" accept="image/*" capture="environment" aria-label="كاميرا الجهاز"></label>
+      <button class="btn" data-preview>معاينة داخل القاموس</button>
+      <label class="btn">اختيار صورة<input type="file" accept="image/*" aria-label="اختيار صورة"></label>
+      <button class="btn ghost" data-settings>إعدادات الكاميرا</button>
+    </div>
+    <details class="cam-help"><summary>الكاميرا مش بتفتح؟</summary>${permissionHelp}</details>`;
   s.setFoot(`<button class="icon-btn lg" data-flip aria-label="تبديل الكاميرا">${icon('flip')}</button>
     <button class="shutter" disabled data-shot aria-label="تصوير"></button>
     <button class="icon-btn lg" data-retry aria-label="إعادة المحاولة">${icon('refresh')}</button>`);
+  const preview = s.body.querySelector('.cam');
+  const help = s.body.querySelector('.cam-help');
+  const showOptions = () => {
+    stop();
+    preview.hidden = s.foot.hidden = true;
+    video.srcObject = null;
+  };
   const video = s.body.querySelector('video');
   const status = s.body.querySelector('.cam-err');
   const shot = s.foot.querySelector('[data-shot]');
@@ -109,15 +148,24 @@ export function camera(receive) {
     shot.disabled = true;
     status.hidden = false;
     status.textContent = message;
+    preview.classList.add('waiting');
   };
   async function start() {
+    preview.hidden = s.foot.hidden = false;
+    help.open = false;
     idle('جارٍ فتح الكاميرا…');
     const id = generation;
     if (!navigator.mediaDevices?.getUserMedia) {
+      help.open = true;
       status.textContent = 'استخدم كاميرا الجهاز أو اختر صورة.';
       return;
     }
     try {
+      timeout = setTimeout(() => {
+        if (id !== generation) return;
+        idle('لم تبدأ المعاينة. جرّب كاميرا الجهاز.');
+        help.open = true;
+      }, 12000);
       let pending;
       try {
         pending = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: facing }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
@@ -131,24 +179,24 @@ export function camera(receive) {
       video.srcObject = pending;
       await video.play();
       if (id !== generation) return;
+      clearTimeout(timeout);
+      preview.classList.remove('waiting');
       status.hidden = true;
       shot.disabled = false;
       pending.getVideoTracks()[0].onended = () => { if (id === generation) idle('توقفت الكاميرا. أعد المحاولة.'); };
     } catch (e) {
-      if (id === generation) idle(e.name === 'NotAllowedError' ? 'اسمح بالوصول للكاميرا من الإعدادات أو استخدم كاميرا الجهاز.' : 'تعذر فتح الكاميرا. جرب كاميرا الجهاز أو اختر صورة.');
+      if (id !== generation) return;
+      help.open = true;
+      idle(e.name === 'NotAllowedError' ? 'اسمح بالوصول للكاميرا من الإعدادات أو استخدم كاميرا الجهاز.' : 'تعذر فتح الكاميرا. جرب كاميرا الجهاز أو اختر صورة.');
     }
   }
   const finish = file => { if (file && s.el.open) { stop(); s.close(); receive(file); } };
   s.body.querySelectorAll('input').forEach(input => {
     input.onchange = () => finish(input.files[0]);
-    input.oncancel = () => start();
+    input.onclick = () => { input.value = ''; showOptions(); };
   });
-  s.body.onclick = e => {
-    const native = e.target.closest('[data-native]');
-    if (!native && !e.target.closest('[data-gallery]')) return;
-    idle('اضغط إعادة المحاولة لاستئناف التصوير.');
-    s.body.querySelector(native ? '[capture]' : 'input:not([capture])').click();
-  };
+  s.body.querySelector('[data-preview]').onclick = start;
+  s.body.querySelector('[data-settings]').onclick = () => { showOptions(); cameraSettings(); };
   s.foot.querySelector('[data-retry]').onclick = start;
   s.foot.querySelector('[data-flip]').onclick = () => { facing = facing === 'environment' ? 'user' : 'environment'; start(); };
   shot.onclick = async () => {
@@ -166,5 +214,9 @@ export function camera(receive) {
       if (generation === id) finish(new File([blob], 'camera-' + Date.now() + '.jpg', { type: 'image/jpeg' }));
     } catch { if (generation === id) idle('تعذر التقاط الصورة. استخدم كاميرا الجهاز.'); }
   };
-  start();
+  if (mode === 'live' || (!mobile && mode === 'auto')) start();
+  else {
+    showOptions();
+    if (mode === 'device') s.body.querySelector('[capture]').click();
+  }
 }

@@ -5,7 +5,7 @@ import { $, $$, esc, normAny, normEn, normAr, isArabic, fmtDate, debounce, colla
 import { icon, hydrateIcons } from './icons.js';
 import { sheet, choose, promptText, toast, speakWith, pronounce, stopAll } from './ui.js';
 import * as audio from './audio.js';
-import { Composer } from './composer.js';
+import { Composer, fitText } from './composer.js';
 import { findSentence, findExamples, highlight } from './sentence.js';
 import { translateText } from './translate.js';
 import * as ai from './ai.js';
@@ -52,7 +52,7 @@ async function boot() {
     status.textContent = 'جارٍ تجهيز التشغيل بدون نت…';
     navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
       .then(() => navigator.serviceWorker.ready)
-      .then(() => { status.textContent = 'جاهز بدون نت · 1.4.1'; })
+      .then(() => { status.textContent = 'جاهز بدون نت · 1.4.2'; })
       .catch(() => { status.textContent = 'تعذر تجهيز التشغيل بدون نت'; });
   }
 }
@@ -65,6 +65,9 @@ function watchHeader() {
 }
 
 function bind() {
+  const fields = 'textarea.ow-in,textarea.cmp-input';
+  document.addEventListener('input', e => { if (e.target.matches(fields)) fitText(e.target); });
+  window.addEventListener('resize', debounce(() => $$(fields).forEach(fitText), 120));
   $('#btnAdd').addEventListener('click', () => openEditor());
   $('#btnBulk').addEventListener('click', openBulk);
   $('#btnAi').addEventListener('click', () => openAi());
@@ -136,7 +139,7 @@ function setView(v) {
   ui.view = VIEWS.includes(v) ? v : 'az';
   lsSet('q:view', ui.view);
   render();
-  window.scrollTo({ top: 0 });
+  window.scrollTo({ top: 0, left: 0 });
 }
 
 function setQuery(v) {
@@ -256,7 +259,7 @@ function fillLetters(present) {
 }
 
 function jumpTo(L) {
-  document.getElementById('sec-' + (L === '#' ? 'num' : L))?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  document.getElementById('sec-' + (L === '#' ? 'num' : L))?.scrollIntoView({ behavior: 'smooth', block: 'start', inline: 'nearest' });
 }
 
 /** Lights the letter of the section at the top of the screen (and keeps it in view on a narrow strip). */
@@ -446,7 +449,7 @@ function flash(id) {
     void row.offsetWidth;
     row.classList.add('flash');
     const r = row.getBoundingClientRect();
-    if (r.top < 0 || r.bottom > innerHeight) row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    if (r.top < 0 || r.bottom > innerHeight) row.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'smooth' });
   });
 }
 
@@ -671,6 +674,7 @@ function openEditor(id = null, preset = '') {
     onChange: sync,
   });
   s.body.appendChild(cmp.el);
+  fitText(cmp.input);
   sync();
   let busy = false;
   s.foot.addEventListener('click', async e => {
@@ -1039,7 +1043,8 @@ function closeSide() { $('#side').classList.remove('open'); $('#sideShade').hidd
 
 /** The tools (sidebar «أدوات», home tiles). */
 async function runMenu(m) {
-  if (m === 'voice') openVoice();
+  if (m === 'camera-settings') docs.cameraSettings();
+  else if (m === 'voice') openVoice();
   else if (m === 'ai') openAi();
   else if (m === 'bulk') openBulk();
   else if (m === 'audio') downloadAudioFlow();
@@ -1534,12 +1539,12 @@ function startImport(files, { archived = false, text = '', items: preset = null,
             else {
               const img = await mod.pdfPageImage(u.doc, u.page);
               ocr ||= await mod.createOcr(lang);
-              col.add(mod.importEntries(await ocr.read(img, setBar), lang));
+              col.add(mod.importEntries(await ocr.read(img, setBar, () => id !== runId || stopAsked), lang));
             }
           } else {
             const img = await mod.prepareImage(u.file);
             ocr ||= await mod.createOcr(lang);
-            col.add(mod.importEntries(await ocr.read(img, setBar), lang));
+            col.add(mod.importEntries(await ocr.read(img, setBar, () => id !== runId || stopAsked), lang));
           }
         } catch (e) {
           console.warn(e);
@@ -1587,12 +1592,13 @@ function startImport(files, { archived = false, text = '', items: preset = null,
         ? `<div class="ocr-words">${items.map((it, i) => (it.removed ? '' : `
           <div class="ow${it.on ? ' on' : ''}" data-i="${i}">
             <label class="ck"><input type="checkbox" ${it.on ? 'checked' : ''} aria-label="${esc(it.word)}"><span class="ck-box">${icon('check')}</span></label>
-            <div class="ow-text"><input class="ow-in${lang === 'eng' ? ' en' : ''}" type="text" value="${esc(it.word)}" dir="auto" spellcheck="false" autocapitalize="off" autocomplete="off">
+            <div class="ow-text"><textarea class="ow-in${lang === 'eng' ? ' en' : ''}" rows="1" aria-label="النص المستخرج" dir="auto" spellcheck="false" autocapitalize="off" autocomplete="off">${esc(it.word)}</textarea>
             ${it.ar?.length ? `<div dir="rtl" class="ow-meaning">${esc(it.ar.join('، '))}</div>` : ''}</div>
             ${it.exists ? `<span class="flag ok mini" title="موجودة">${icon('check')}</span>` : ''}
             <button type="button" class="ow-x" data-drop aria-label="حذف" title="حذف">${icon('x')}</button>
           </div>`)).join('')}</div>`
-        : `<div class="empty">${icon('image', 'empty-ic')}<p>لا كلمات</p></div>`}`;
+        : `<div class="empty">${icon('image', 'empty-ic')}<p>لم أجد كلمات واضحة. صوّر الورقة كاملة في إضاءة جيدة.</p></div>`}`;
+    $$('.ow-in', s.body).forEach(fitText);
     syncPick();
   }
 
@@ -1653,6 +1659,7 @@ function startImport(files, { archived = false, text = '', items: preset = null,
       c.item = it;
       composers.push(c);
       wrap.appendChild(c.el);
+      fitText(c.input);
     }
     s.foot.innerHTML = '';
     syncCompose();
