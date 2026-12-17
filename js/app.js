@@ -52,7 +52,7 @@ async function boot() {
     status.textContent = 'جارٍ تجهيز التشغيل بدون نت…';
     navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
       .then(() => navigator.serviceWorker.ready)
-      .then(() => { status.textContent = 'جاهز بدون نت · 1.4.3'; })
+      .then(() => { status.textContent = 'جاهز بدون نت · 1.4.4'; })
       .catch(() => { status.textContent = 'تعذر تجهيز التشغيل بدون نت'; });
   }
 }
@@ -1098,7 +1098,7 @@ function renderHome() {
       <span class="stat-l">${label}</span><small class="stat-f">${foot}</small></div>`;
   main.innerHTML = `
     <div class="home">
-      <img class="home-emblem" src="icons/icon-512.png?v=141" width="100" height="100" alt="H&amp;M قاموس إنجليزي عربي">
+      <img class="home-emblem" src="icons/hm-crown-512.png" width="100" height="100" alt="H&amp;M قاموس إنجليزي عربي">
       ${HOME_SECTIONS.map(sec => `
         <section class="hsec">
           <h2 class="hsec-t">${sec.title}</h2>
