@@ -1,6 +1,6 @@
 // Offline support: the whole app (including fonts, PDF and text-reading libraries)
 // is stored on install, so everything except meanings/sentences works without internet.
-const VERSION = 'qamoosi-v24';
+const VERSION = 'qamoosi-v25';
 const APP = [
   './', 'index.html', 'manifest.webmanifest', 'css/style.css',
   'js/quality.js', 'js/documents.js', 'js/app.js', 'js/store.js', 'js/db.js', 'js/util.js', 'js/icons.js', 'js/ui.js', 'js/composer.js',

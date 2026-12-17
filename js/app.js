@@ -52,7 +52,7 @@ async function boot() {
     status.textContent = 'جارٍ تجهيز التشغيل بدون نت…';
     navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
       .then(() => navigator.serviceWorker.ready)
-      .then(() => { status.textContent = 'جاهز بدون نت · 1.4.2'; })
+      .then(() => { status.textContent = 'جاهز بدون نت · 1.4.3'; })
       .catch(() => { status.textContent = 'تعذر تجهيز التشغيل بدون نت'; });
   }
 }
