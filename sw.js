@@ -1,11 +1,11 @@
 // Offline support: the whole app (including fonts, PDF and text-reading libraries)
 // is stored on install, so everything except meanings/sentences works without internet.
-const VERSION = 'qamoosi-v26';
+const VERSION = 'qamoosi-v27';
 const APP = [
   './', 'index.html', 'manifest.webmanifest', 'css/style.css',
   'js/quality.js', 'js/documents.js', 'js/app.js', 'js/store.js', 'js/db.js', 'js/util.js', 'js/icons.js', 'js/ui.js', 'js/composer.js',
   'js/translate.js', 'js/speech.js', 'js/neural.js', 'js/audio.js', 'js/sentence.js', 'js/ocr.js', 'js/lexicon.js', 'js/scan.js', 'js/pdf.js',
-  'js/ai.js', 'js/images.js', 'js/grammar.js', 'js/quiz.js', 'js/questions.js', 'js/fixes.js', 'js/backup.js',
+  'js/ai.js', 'js/images.js', 'js/grammar.js', 'js/quiz.js', 'js/questions.js', 'js/fixes.js', 'js/backup.js', 'js/archive.js',
   'icons/hm-crown-192.png', 'icons/hm-crown-512.png', 'icons/hm-crown-maskable-512.png', 'icons/apple-touch-icon.png?v=141',
 ];
 const VENDOR = [

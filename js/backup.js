@@ -22,7 +22,7 @@ const MAX = {
 const FILE_TYPES = /^(image\/(png|jpe?g|gif|webp|bmp)|application\/pdf|text\/plain|application\/(msword|vnd\.openxmlformats-officedocument\.[\w.-]+|vnd\.ms-[\w.-]+|octet-stream))$/i;
 const OLDEST = Date.parse('2000-01-01');
 
-export class BackupError extends Error {}
+export class BackupError extends Error { constructor(message){ super(message); this.name='BackupError'; } }
 
 /* ---------------- export ---------------- */
 const blobToDataUrl = blob => new Promise((resolve, reject) => {
@@ -140,7 +140,7 @@ function decodeFile(m) {
  * Returns { data: { words, lessons, grammar, quizzes, files: Map(id → { blob, name, type }) }, counts, skipped, format }.
  * Throws BackupError (with an Arabic message) when the file can't be used at all.
  */
-export function validateBackup(raw) {
+export function validateBackup(raw, allowEmpty = false) {
   if (!isObj(raw) || !Array.isArray(raw.words)) throw new BackupError('ملف غير صالح');
   if (raw.app && raw.app !== 'qamoosi') throw new BackupError('الملف ليس نسخة من هذا البرنامج');
   const format = Number(raw.format ?? raw.version ?? 1);
@@ -181,7 +181,7 @@ export function validateBackup(raw) {
       files.set(String(m.id), { blob, name: wanted.get(String(m.id)).name, type: blob.type });
     } catch { skipped.files++; }
   }
-  if (!words.length && !lessons.length && !grammar.length && !quizzes.length) throw new BackupError('الملف فارغ أو تالف');
+  if (!allowEmpty && !words.length && !lessons.length && !grammar.length && !quizzes.length) throw new BackupError('الملف فارغ أو تالف');
   return {
     format,
     data: { words, lessons, grammar, quizzes, files },
@@ -210,7 +210,7 @@ export function planImport(valid, mode = 'merge') {
   const lessonIds = new Set(s.lessons.map(l => l.id));
   for (const l of valid.data.lessons) {
     const local = s.lessons.find(x => x.id === l.id) || s.lessons.find(x => normAny(x.name) === normAny(l.name))
-      || out.lessons.find(x => normAny(x.name) === normAny(l.name));
+      || (!l.id && out.lessons.find(x => normAny(x.name) === normAny(l.name)));
     if (local) {
       lessonMap.set(l.id, local.id);
       if (restore && local.name !== l.name && !out.lessons.includes(local)) { out.lessons.push({ ...local, name: l.name, updatedAt: store.nextStamp(local) }); report.lessons++; }
@@ -225,17 +225,19 @@ export function planImport(valid, mode = 'merge') {
   const lessonFor = id => (id ? lessonMap.get(id) || (s.lessons.some(l => l.id === id) ? id : '') : '');
 
   // words: same id, else the same English word
-  const wordIds = new Set(s.words.map(w => w.id));
+  const byId = new Map(s.words.map(w=>[w.id,w]));
+  const wordIds = new Set(byId.keys());
+  const changes = new Map();
   const byEn = new Map(s.words.map(w => [normEn(w.en), w]));
   for (const w of valid.data.words) {
     const lessonId = lessonFor(w.lessonId);
-    const local = s.words.find(x => x.id === w.id) || byEn.get(normEn(w.en));
+    const local = byId.get(w.id) || (s.words.length || !w.id ? byEn.get(normEn(w.en)) : null);
     if (!local) {
       const id = freeId(w.id, wordIds, 'w');
       wordIds.add(id);
       const n = { ...w, id, lessonId, updatedAt: Math.max(w.updatedAt, Date.now()) };
       byEn.set(normEn(n.en), n);
-      out.words.push(n);
+      changes.set(n.id,n);
       report.added++;
       continue;
     }
@@ -257,10 +259,11 @@ export function planImport(valid, mode = 'merge') {
     if (sameJson(before, after)) { report.unchanged++; continue; }
     n.updatedAt = store.nextStamp(local);
     byEn.set(normEn(n.en), n);
-    out.words = out.words.filter(x => x.id !== n.id);
-    out.words.push(n);
+    changes.set(n.id,n);
     report.updated++;
   }
+
+  out.words = [...changes.values()];
 
   // grammar topics: same id, else the same title
   const topicIds = new Set(s.grammar.map(t => t.id));

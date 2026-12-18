@@ -220,3 +220,37 @@ export function camera(receive) {
     if (mode === 'device') s.body.querySelector('[capture]').click();
   }
 }
+
+// Read both stores in one snapshot, without converting the file contents to text.
+export async function snapshotDocuments() {
+  const rows = [];
+  await transaction('readonly', (meta, files) => {
+    const req = meta.openCursor();
+    req.onsuccess = () => {
+      const cursor = req.result;
+      if (!cursor) return;
+      const item = cursor.value;
+      const file = files.get(cursor.key);
+      file.onsuccess = () => rows.push({ ...item, blob: file.result });
+      cursor.continue();
+    };
+  });
+  return rows;
+}
+
+export async function insertDocuments(rows) {
+  if (!rows.length) return;
+  await transaction('readwrite', (meta, files) => {
+    for (const {blob, ...item} of rows) {
+      meta.add(item, item.id);
+      files.add(new File([blob], item.name, {type:blob.type, lastModified:item.time}), item.id);
+    }
+  });
+}
+
+export async function undoDocuments(rows) {
+  if (!rows.length) return;
+  await transaction('readwrite', (meta, files) => {
+    for (const {id} of rows) { meta.delete(id); files.delete(id); }
+  });
+}

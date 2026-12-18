@@ -4,12 +4,14 @@ import { loadScript, lsGet, lsSet } from './util.js';
 
 const local = p => new URL(`../vendor/${p}`, import.meta.url).href;
 const HF = 'https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/';
-const CACHE = 'qamoosi-voices';
+export const CACHE = 'qamoosi-voices';
 
 export const MODELS = {
   us: { file: 'en_US/libritts_r/medium/en_US-libritts_r-medium.onnx', mb: 79 },
   uk: { file: 'en_GB/vctk/medium/en_GB-vctk-medium.onnx', mb: 77 },
 };
+
+export const modelUrls = Object.values(MODELS).flatMap(m => [HF + m.file, HF + m.file + '.json']);
 
 // Default speaker numbers for the six voice slots: of the candidates below, the three girls and the three boys
 // that differ most from each other (pitch Hz · brightness Hz · seconds for the test sentence), 2026-12-08.

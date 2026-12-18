@@ -239,13 +239,13 @@ export const nextStamp = r => next(r);
  * Writes a planned backup import — words, lessons, topics, results and attached files — in ONE transaction,
  * so if anything fails, nothing is written and the error is thrown.
  */
-export async function applyImport({ words = [], lessons = [], grammar = [], quizzes = [], files = [] }) {
+export async function applyImport({ words = [], lessons = [], grammar = [], quizzes = [], files = [], cached = [] }) {
   const ops = [
     ...lessons.map(r => ({ store: 'lessons', put: r })),
     ...words.map(r => ({ store: 'words', put: r })),
     ...grammar.map(r => ({ store: 'grammar', put: r })),
     ...quizzes.map(r => ({ store: 'quizzes', put: r })),
-    ...files.map(f => ({ store: 'media', put: { id: f.id, blob: f.blob, name: f.name, type: f.type, at: Date.now() } })),
+    ...cached, ...files.map(f => ({ store: 'media', put: { id: f.id, blob: f.blob, name: f.name, type: f.type, at: Date.now() } })),
   ];
   await db.batch(ops);
   const put = (list, recs) => { const ids = new Set(recs.map(r => r.id)); return [...list.filter(x => !ids.has(x.id)), ...recs]; };

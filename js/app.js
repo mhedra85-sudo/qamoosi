@@ -52,7 +52,7 @@ async function boot() {
     status.textContent = 'جارٍ تجهيز التشغيل بدون نت…';
     navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
       .then(() => navigator.serviceWorker.ready)
-      .then(() => { status.textContent = 'جاهز بدون نت · 1.4.4'; })
+      .then(() => { status.textContent = 'جاهز بدون نت · 1.5.1'; })
       .catch(() => { status.textContent = 'تعذر تجهيز التشغيل بدون نت'; });
   }
 }
@@ -175,7 +175,39 @@ function letterOf(en) {
 }
 
 /* ================= render ================= */
+// Render only nearby batches. All ids stay in ui.list for select-all, study and export.
+let batches = [];
+function wordLists(words, options) {
+  if (ui.list.length <= 300 || !('IntersectionObserver' in window))
+    return '<ul class="list">'+words.map(w=>rowHtml(w,options)).join('')+'</ul>';
+  let html = '';
+  for(let i=0;i<words.length;i+=36){
+    const part=words.slice(i,i+36);
+    const index=batches.push({part,options})-1;
+    html+='<ul class="list" data-batch="'+index+'" style="height:'+part.length*82+'px;margin-bottom:8px"></ul>';
+  }
+  return html;
+}
+function showBatch(el) {
+  if(el.childElementCount)return;
+  const {part,options}=batches[el.dataset.batch];
+  el.style.height='';
+  el.innerHTML=part.map(w=>rowHtml(w,options)).join('');
+}
+const viewport = 'IntersectionObserver' in window && new IntersectionObserver(entries=>{
+  for(const {target,isIntersecting} of entries){
+    if(!target.isConnected)continue;
+    if(isIntersecting)showBatch(target);
+    else if(target.childElementCount&&!target.contains(document.activeElement)){
+      target.style.height=target.offsetHeight+'px';
+      target.replaceChildren();
+    }
+  }
+},{rootMargin:'1300px 0px'});
+
 function render() {
+  if(viewport)viewport.disconnect();
+  batches=[];
   $('#cntWords').textContent = store.state.words.length;
   $('#cntLessons').textContent = store.state.lessons.length;
   $('#cntGrammar').textContent = store.state.grammar.length;
@@ -187,7 +219,10 @@ function render() {
     t.classList.toggle('on', on);
     t.setAttribute('aria-selected', String(on));
   });
-  for (const id of [...ui.selected]) if (!store.getWord(id)) ui.selected.delete(id);
+  if(ui.selected.size){
+    const ids=new Set(store.state.words.map(w=>w.id));
+    for(const id of ui.selected)if(!ids.has(id))ui.selected.delete(id);
+  }
   document.body.dataset.view = ui.query ? 'search' : ui.view;
   $('#azbar').hidden = true;   // the A–Z strip belongs to the alphabetical view only (renderAZ shows it)
   if (ui.query) renderSearch();
@@ -197,6 +232,7 @@ function render() {
   else if (ui.view === 'quiz') { ui.list = []; quiz.renderHome(main, quizContext()); }
   else if (ui.view === 'home') { ui.list = []; renderHome(); }
   else renderAZ();
+  if(batches.length)main.querySelectorAll('[data-batch]').forEach(el=>viewport.observe(el));
   updateSelBar();
 }
 
@@ -244,7 +280,7 @@ function renderAZ() {
     ${letters.map(L => `
       <section class="lsec" id="sec-${L === '#' ? 'num' : L}">
         <h3 class="letter" dir="ltr">${L}</h3>
-        <ul class="list">${groups.get(L).map(w => rowHtml(w, { lesson: true })).join('')}</ul>
+        ${wordLists(groups.get(L), {lesson:true})}
       </section>`).join('')}`;
 }
 
@@ -259,7 +295,15 @@ function fillLetters(present) {
 }
 
 function jumpTo(L) {
-  document.getElementById('sec-' + (L === '#' ? 'num' : L))?.scrollIntoView({ behavior: 'smooth', block: 'start', inline: 'nearest' });
+  const section=document.getElementById('sec-' + (L === '#' ? 'num' : L));
+  if(!section)return;
+  if(batches.length){
+    // Resolve the placeholders surrounding the jump before measuring its offset.
+    const first=Number(section.querySelector('[data-batch]').dataset.batch);
+    const lists=main.querySelectorAll('[data-batch]');
+    for(let i=Math.max(0,first-2);i<=first;i++)showBatch(lists[i]);
+  }
+  section.scrollIntoView({behavior:batches.length?'instant':'smooth',block:'start',inline:'nearest'});
 }
 
 /** Lights the letter of the section at the top of the screen (and keeps it in view on a narrow strip). */
@@ -305,7 +349,7 @@ function renderSearch() {
   ui.list = res.map(r => r[1].id);
   main.innerHTML = res.length
     ? `<div class="res-head"><span class="pill">${res.length}</span></div>
-       <ul class="list">${res.map(r => rowHtml(r[1], { lesson: true, hl: q })).join('')}</ul>`
+       ${wordLists(res.map(r=>r[1]), {lesson:true,hl:q})}`
     : `<div class="empty">${icon('search', 'empty-ic')}<p>لا نتائج</p>
        <div class="empty-btns"><button type="button" class="btn primary" data-add-q>${icon('plus')}<span>إضافة «${esc(q)}»</span></button></div></div>`;
 }
@@ -343,7 +387,7 @@ function renderLessons() {
       </div>
     </div>
     ${words.length
-      ? `<ul class="list">${words.map(w => rowHtml(w)).join('')}</ul>`
+      ? `${wordLists(words)}`
       : `<div class="empty sm"><div class="empty-btns"><button type="button" class="btn primary" data-add>${icon('plus')}<span>إضافة كلمة</span></button></div></div>`}`;
   const strip = main.querySelector('.ltabs');
   const on = strip.querySelector('.on');
@@ -443,13 +487,15 @@ function onMainChange(e) {
 
 function flash(id) {
   requestAnimationFrame(() => {
+    const index=batches.findIndex(b=>b.part.some(w=>w.id===id));
+    if(index>=0)showBatch(main.querySelector('[data-batch="'+index+'"]'));
     const row = main.querySelector(`.row[data-id="${CSS.escape(id)}"]`);
     if (!row) return;
     row.classList.remove('flash');
     void row.offsetWidth;
     row.classList.add('flash');
     const r = row.getBoundingClientRect();
-    if (r.top < 0 || r.bottom > innerHeight) row.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'smooth' });
+    if (r.top < 0 || r.bottom > innerHeight) row.scrollIntoView({ block: 'center', inline: 'nearest', behavior: batches.length?'instant':'smooth' });
   });
 }
 
@@ -1052,11 +1098,12 @@ async function runMenu(m) {
   else if (m === 'pdf') openPdf({ mode: ui.selected.size ? 'selected' : 'all' });
   else if (m === 'backup') {
     try {
-      const { exportBackup } = await import('./backup.js');
-      const blob = new Blob([JSON.stringify(await exportBackup(), null, 1)], { type: 'application/json' });
-      downloadBlob(blob, `hm-backup-${today()}.json`);
-      toast('تم الحفظ', 'ok');
-    } catch (e) { console.error(e); toast('تعذر الحفظ', 'err'); }
+      const bk = await import('./archive.js');
+      toast('جارٍ تجهيز الكلمات والمستندات…', '', 60000);
+      const {blob,counts} = await bk.pack();
+      toast('النسخة جاهزة للحفظ · '+counts.words+' كلمة · '+counts.documents+' مستند', 'ok', 4500);
+      downloadBlob(blob, 'hm-backup-'+today()+'.hmbackup');
+    } catch (e) { console.error(e); toast(e.name==='BackupError'?e.message:'تعذر تجهيز النسخة الكاملة. احتفظ بالبيانات الأصلية.', 'err', 6500); }
   }
   else if (m === 'restore') $('#fileBackup').click();
   else if (m === 'install' && installEvt) {
@@ -1124,15 +1171,17 @@ function renderHome() {
  * unless everything can be written (one transaction).
  */
 async function restoreBackup(file) {
-  let raw;
-  try { raw = JSON.parse(await file.text()); } catch { toast('الملف تالف', 'err'); return; }
-  const bk = await import('./backup.js');
+  const bk = await import('./archive.js');
   let valid;
-  try { valid = bk.validateBackup(raw); } catch (e) { toast(e instanceof bk.BackupError ? e.message : 'ملف غير صالح', 'err'); return; }
+  try {
+    toast('جارٍ فحص النسخة…', '', 60000);
+    valid = await bk.unpack(file);
+    toast('اكتمل فحص النسخة', 'ok', 900);
+  } catch (e) { toast(e.name==='BackupError'?e.message:'ملف غير صالح أو غير مكتمل', 'err',6500); return; }
   const c = valid.counts;
   const bad = Object.values(valid.skipped).reduce((a, b) => a + b, 0);
   const info = [c.words && wordsLabel(c.words), c.lessons && `${c.lessons} درس`, c.grammar && `${c.grammar} قاعدة`,
-    c.quizzes && `${c.quizzes} نتيجة`, c.files && `${c.files} ملف`, bad && `${bad} عنصر تالف`].filter(Boolean).join(' · ');
+    c.quizzes && `${c.quizzes} نتيجة`, c.documents && c.documents + " مستند", c.files && `${c.files} ملف`, bad && `${bad} عنصر تالف`].filter(Boolean).join(' · ');
   const mode = await choose({
     title: 'استعادة نسخة احتياطية',
     info,
@@ -1144,12 +1193,14 @@ async function restoreBackup(file) {
   });
   if (!mode) return;
   try {
-    const r = await bk.importBackup(valid, mode);
+    const r = await bk.apply(valid, mode);
     const parts = [r.added && `+${wordsLabel(r.added)}`, r.updated && `${r.updated} تحديث`, r.skipped && `${r.skipped} تالف`].filter(Boolean);
-    toast(parts.length ? parts.join(' · ') : 'لا جديد', 'ok', 4200);
+    if(c.documents) parts.push('مستندات جديدة '+r.documents+' من '+c.documents);
+    if(r.preferencesFailed) parts.push('تعذر نقل بعض التفضيلات أو الأصوات الذكية');
+    await choose({title:'اكتمل الاستيراد',info:['كلمات الملف '+c.words,'إجمالي كلمات القاموس '+store.state.words.length,...parts].join(' · '),buttons:[{label:'تم',cls:'primary'}]});
   } catch (e) {
     console.error(e);
-    toast('تعذرت الاستعادة، لم يتغير شيء', 'err', 4200);
+    toast('تعذرت الاستعادة. راجع المساحة المتاحة واحتفظ بالنسخة', 'err', 4200);
   }
 }
 
